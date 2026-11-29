@@ -1,3 +1,7 @@
+import http.client
+import json
+import threading
+
 import pytest
 
 from fukugan import server
@@ -50,3 +54,80 @@ def test_app_server_reports_the_actually_bound_port(lan):
         ]
     finally:
         app._httpd.server_close()
+
+
+@pytest.fixture
+def running_app():
+    cfg = Config.default_virtual()
+    cfg.server.host, cfg.server.port = "127.0.0.1", 0
+    app = AppServer(cfg)
+    thread = threading.Thread(
+        target=app._httpd.serve_forever, daemon=True, name="test-httpd"
+    )
+    thread.start()
+    try:
+        yield app
+    finally:
+        app._httpd.shutdown()
+        app._httpd.server_close()
+        thread.join(timeout=5.0)
+
+
+def request(app, method, path, headers=None):
+    conn = http.client.HTTPConnection("127.0.0.1", app.address[1], timeout=5)
+    try:
+        conn.request(method, path, body=b"" if method == "POST" else None,
+                     headers=headers or {})
+        response = conn.getresponse()
+        body = response.read()
+        return response.status, body
+    finally:
+        conn.close()
+
+
+def test_cross_origin_post_is_forbidden(running_app):
+    status, body = request(
+        running_app, "POST", "/api/stop",
+        headers={"Origin": "http://evil.example"},
+    )
+    assert status == 403
+    assert "error" in json.loads(body)
+
+
+def test_null_origin_post_is_forbidden(running_app):
+    status, body = request(
+        running_app, "POST", "/api/stop", headers={"Origin": "null"},
+    )
+    assert status == 403
+    assert "error" in json.loads(body)
+
+
+def test_unknown_host_header_get_is_forbidden(running_app):
+    status, body = request(
+        running_app, "GET", "/api/status",
+        headers={"Host": "evil.example"},
+    )
+    assert status == 403
+    assert "error" in json.loads(body)
+
+
+def test_plain_get_status_is_ok(running_app):
+    status, body = request(running_app, "GET", "/api/status")
+    assert status == 200
+    assert "headset_urls" in json.loads(body)
+
+
+def test_post_without_origin_is_allowed(running_app):
+    status, body = request(running_app, "POST", "/api/stop")
+    assert status == 200
+    assert json.loads(body)["ok"] is True
+
+
+def test_same_host_origin_post_is_allowed(running_app):
+    port = running_app.address[1]
+    status, body = request(
+        running_app, "POST", "/api/stop",
+        headers={"Origin": f"http://127.0.0.1:{port}"},
+    )
+    assert status == 200
+    assert json.loads(body)["ok"] is True
