@@ -66,6 +66,36 @@ def headset_urls(host: str, port: int) -> list[str]:
     return [f"http://{h}:{port}/hls/index.m3u8" for h in hosts]
 
 
+def _host_only(value: str) -> str:
+    """Host name portion of a Host/authority value, lowercased.
+
+    Strips the port and IPv6 brackets: "127.0.0.1:8080" -> "127.0.0.1",
+    "[::1]:8080" -> "::1".
+    """
+    value = value.strip().lower()
+    if value.startswith("["):
+        end = value.find("]")
+        return value[1:end] if end != -1 else value.strip("[]")
+    if ":" in value and value.count(":") == 1:
+        return value.rsplit(":", 1)[0]
+    return value
+
+
+def allowed_hosts(bound_host: str) -> set[str]:
+    """Host names this server accepts in Host/Origin headers.
+
+    Loopback names are always allowed; the LAN address and an explicitly
+    configured concrete bind host are added when present.
+    """
+    hosts = set(LOOPBACK_HOSTS)
+    address = lan_address()
+    if address:
+        hosts.add(address)
+    if bound_host not in WILDCARD_HOSTS and bound_host not in LOOPBACK_HOSTS:
+        hosts.add(bound_host.lower())
+    return hosts
+
+
 def list_device_cameras(max_index: int = 10) -> list[int]:
     """Best-effort probe of present device indices (for the UI picker)."""
     found: list[int] = []
@@ -102,6 +132,37 @@ class _Handler(BaseHTTPRequestHandler):
         self._send(code, json.dumps(obj, ensure_ascii=False).encode("utf-8"),
                    "application/json; charset=utf-8")
 
+    def _allowed_hosts(self) -> set[str]:
+        return allowed_hosts(self.app.pipeline.cfg.server.host)
+
+    def _check_guard(self, check_origin: bool = False) -> bool:
+        """Host/Origin guard; sends a 403 with the reason and returns False.
+
+        Requests without a Host header (HTTP/1.0) are not rejected. POSTs
+        without an Origin header (curl and other non-browser clients) pass
+        on the Host check alone, but an Origin of "null" or one whose host
+        is not allowed is rejected: that is what a cross-site browser
+        request looks like.
+        """
+        allowed = self._allowed_hosts()
+        host_header = self.headers.get("Host")
+        if host_header:
+            name = _host_only(host_header)
+            if name not in allowed:
+                self._json(403, {"error": f"forbidden host: {name}"})
+                return False
+        if check_origin:
+            origin = self.headers.get("Origin")
+            if origin is not None:
+                if origin.strip().lower() == "null":
+                    self._json(403, {"error": "forbidden origin: null"})
+                    return False
+                name = (urlparse(origin).hostname or "").lower()
+                if name not in allowed:
+                    self._json(403, {"error": f"forbidden origin: {origin}"})
+                    return False
+        return True
+
     def _read_json_body(self) -> dict:
         length = int(self.headers.get("Content-Length") or 0)
         if length <= 0:
@@ -115,6 +176,8 @@ class _Handler(BaseHTTPRequestHandler):
     # -- GET ----------------------------------------------------------------
 
     def do_GET(self) -> None:  # noqa: N802 - stdlib name
+        if not self._check_guard():
+            return
         path = urlparse(self.path).path
         if path == "/" or path == "/index.html":
             try:
@@ -185,6 +248,8 @@ class _Handler(BaseHTTPRequestHandler):
     # -- POST -----------------------------------------------------------------
 
     def do_POST(self) -> None:  # noqa: N802 - stdlib name
+        if not self._check_guard(check_origin=True):
+            return
         path = urlparse(self.path).path
         pipeline = self.app.pipeline
         if path == "/api/start":
