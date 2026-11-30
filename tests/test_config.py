@@ -131,3 +131,107 @@ def test_non_string_calibration_dir_reports_load_error():
     errors = cfg.validate()
     assert errors
     assert "calibration_dir" in errors[0]
+
+
+def valid_config_dict() -> dict:
+    return Config.default_virtual().to_dict()
+
+
+def test_camera_width_type_error_is_load_error_not_exception():
+    data = valid_config_dict()
+    data["cameras"][0]["width"] = "1280"
+    cfg = Config.from_dict(data)
+    errors = cfg.validate()
+    assert cfg.cameras[0].width == 1280
+    assert "camera 0: width must be an integer, got str" in errors
+
+
+def test_output_width_type_error_is_load_error_not_exception():
+    data = valid_config_dict()
+    data["output"]["width"] = "2560"
+    cfg = Config.from_dict(data)
+    errors = cfg.validate()
+    assert cfg.output.width == 2560
+    assert "output.width must be an integer, got str" in errors
+
+
+def test_server_port_type_error_is_load_error_not_exception():
+    data = valid_config_dict()
+    data["server"]["port"] = "8080"
+    cfg = Config.from_dict(data)
+    errors = cfg.validate()
+    assert cfg.server.port == 8080
+    assert "server.port must be an integer, got str" in errors
+
+
+def test_stream_rtsp_url_type_error_is_load_error_not_exception():
+    data = valid_config_dict()
+    data["stream"]["rtsp_url"] = 123
+    cfg = Config.from_dict(data)
+    errors = cfg.validate()
+    assert cfg.stream.rtsp_url == ""
+    assert "stream.rtsp_url must be a string, got int" in errors
+
+
+def test_sync_tolerance_type_error_is_load_error_not_exception():
+    data = valid_config_dict()
+    data["sync"]["tolerance_ms"] = "50"
+    cfg = Config.from_dict(data)
+    errors = cfg.validate()
+    assert cfg.sync.tolerance_ms == 50.0
+    assert "sync.tolerance_ms must be a number (float or int), got str" in errors
+
+
+def test_sync_tolerance_accepts_int():
+    data = valid_config_dict()
+    data["sync"]["tolerance_ms"] = 50
+    cfg = Config.from_dict(data)
+    assert cfg.validate() == []
+
+
+def test_camera_index_type_error_is_load_error_not_exception():
+    data = valid_config_dict()
+    data["cameras"][0]["index"] = "0"
+    cfg = Config.from_dict(data)
+    errors = cfg.validate()
+    assert cfg.cameras[0].index == 0
+    assert "camera 0: index must be an integer, got str" in errors
+
+
+@pytest.mark.parametrize(
+    "section,field,default",
+    [
+        ("output", "height", 720),
+        ("server", "port", 8080),
+        ("stream", "hls_window", 6),
+        ("sync", "max_hold_frames", 5),
+        ("alignment", "left_x", 0),
+    ],
+)
+def test_bool_is_not_accepted_for_integer_fields(section, field, default):
+    data = valid_config_dict()
+    data[section][field] = True
+    cfg = Config.from_dict(data)
+    errors = cfg.validate()
+    assert getattr(getattr(cfg, section), field) == default
+    assert f"{section}.{field} must be an integer, got bool" in errors
+
+
+def test_bool_is_not_accepted_for_camera_integer_fields():
+    data = valid_config_dict()
+    data["cameras"][0]["fps"] = True
+    cfg = Config.from_dict(data)
+    errors = cfg.validate()
+    assert cfg.cameras[0].fps == 30
+    assert "camera 0: fps must be an integer, got bool" in errors
+
+
+def test_bool_is_not_accepted_for_tolerance_ms():
+    data = valid_config_dict()
+    data["sync"]["tolerance_ms"] = False
+    cfg = Config.from_dict(data)
+    errors = cfg.validate()
+    assert cfg.sync.tolerance_ms == 50.0
+    assert (
+        "sync.tolerance_ms must be a number (float or int), got bool" in errors
+    )
