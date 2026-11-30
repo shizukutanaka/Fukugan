@@ -1,3 +1,5 @@
+import json
+
 import pytest
 
 from fukugan.config import CameraConfig, Config
@@ -235,3 +237,44 @@ def test_bool_is_not_accepted_for_tolerance_ms():
     assert (
         "sync.tolerance_ms must be a number (float or int), got bool" in errors
     )
+
+
+def test_malformed_json_file_reports_load_error(tmp_path):
+    path = tmp_path / "broken.json"
+    path.write_text('{"cameras": [', encoding="utf-8")
+
+    cfg = Config.from_json_file(str(path))
+    errors = cfg.validate()
+
+    assert errors
+    assert any(
+        "config file is not valid JSON" in error and str(path) in error
+        for error in errors
+    )
+
+
+def test_missing_json_file_reports_load_error(tmp_path):
+    path = tmp_path / "missing.json"
+
+    cfg = Config.from_json_file(str(path))
+    errors = cfg.validate()
+
+    assert errors
+    assert any(
+        "config file not found" in error and str(path) in error
+        for error in errors
+    )
+
+
+def test_valid_json_file_round_trip(tmp_path):
+    original = Config.default_virtual()
+    original.stream.rtsp_url = "rtsp://localhost:8554/fukugan"
+    path = tmp_path / "config.json"
+    path.write_text(json.dumps(original.to_dict()), encoding="utf-8")
+
+    cfg = Config.from_json_file(str(path))
+
+    assert cfg.load_errors == []
+    assert cfg.stream.rtsp_url == "rtsp://localhost:8554/fukugan"
+    assert len(cfg.cameras) == 2
+    assert cfg.validate() == []
