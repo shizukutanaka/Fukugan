@@ -107,7 +107,11 @@ class Config:
                             f"got {type(cam).__name__}"
                         )
                         continue
-                    cfg.cameras.append(_filtered(CameraConfig, cam))
+                    cfg.cameras.append(
+                        _filtered(
+                            CameraConfig, cam, cfg.load_errors, f"camera {i}: "
+                        )
+                    )
 
         for section, klass in (
             ("output", OutputConfig),
@@ -126,7 +130,11 @@ class Config:
                     f"got {type(value).__name__}"
                 )
                 continue
-            setattr(cfg, section, _filtered(klass, value))
+            setattr(
+                cfg,
+                section,
+                _filtered(klass, value, cfg.load_errors, f"{section}."),
+            )
 
         if "pair" in data:
             pair = data["pair"]
@@ -260,7 +268,86 @@ class Config:
         return errors
 
 
-def _filtered(klass, data: dict[str, Any]):
+_SCALAR_FIELDS: dict[type, dict[str, type]] = {
+    CameraConfig: {
+        "type": str,
+        "index": int,
+        "label": str,
+        "width": int,
+        "height": int,
+        "fps": int,
+        "hue": int,
+    },
+    OutputConfig: {
+        "width": int,
+        "height": int,
+        "fps": int,
+        "bitrate_kbps": int,
+    },
+    SyncConfig: {
+        "tolerance_ms": float,
+        "max_hold_frames": int,
+    },
+    EncoderConfig: {
+        "preference": str,
+        "preset": str,
+    },
+    StreamConfig: {
+        "hls_dir": str,
+        "hls_segment_seconds": int,
+        "hls_window": int,
+        "rtsp_url": str,
+        "srt_url": str,
+    },
+    ServerConfig: {
+        "host": str,
+        "port": int,
+    },
+    AlignmentConfig: {
+        "left_x": int,
+        "left_y": int,
+        "right_x": int,
+        "right_y": int,
+    },
+}
+
+
+def _filtered(
+    klass,
+    data: dict[str, Any],
+    errors: list[str] | None = None,
+    prefix: str = "",
+):
     """Build a dataclass from a dict, ignoring unknown keys."""
     allowed = {f.name for f in klass.__dataclass_fields__.values()}
-    return klass(**{k: v for k, v in data.items() if k in allowed})
+    expected_types = _SCALAR_FIELDS.get(klass, {})
+    kwargs = {}
+    for key, value in data.items():
+        if key not in allowed:
+            continue
+        expected = expected_types.get(key)
+        if expected is not None and not _matches_scalar_type(value, expected):
+            if errors is not None:
+                errors.append(
+                    f"{prefix}{key} must be {_scalar_type_name(expected)}, "
+                    f"got {type(value).__name__}"
+                )
+            continue
+        kwargs[key] = value
+    return klass(**kwargs)
+
+
+def _matches_scalar_type(value: Any, expected: type) -> bool:
+    if expected is int:
+        return isinstance(value, int) and not isinstance(value, bool)
+    if expected is float:
+        return isinstance(value, (int, float)) and not isinstance(value, bool)
+    return isinstance(value, expected)
+
+
+def _scalar_type_name(expected: type) -> str:
+    if expected is int:
+        return "an integer"
+    if expected is float:
+        return "a number (float or int)"
+    return "a string"
