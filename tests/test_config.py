@@ -70,3 +70,64 @@ def test_bad_url_and_port_rejected():
     errors = cfg.validate()
     assert any("not a URL" in e for e in errors)
     assert any("port" in e for e in errors)
+
+
+def test_non_object_config_reports_load_error():
+    cfg = Config.from_dict([])
+    errors = cfg.validate()
+    assert errors
+    assert "config must be a JSON object" in errors[0]
+
+
+def test_non_list_cameras_reports_load_error():
+    cfg = Config.from_dict({"cameras": "ab"})
+    assert cfg.cameras == []
+    errors = cfg.validate()
+    assert errors
+    assert "cameras" in errors[0]
+    assert "list" in errors[0]
+
+
+def test_non_dict_camera_entries_are_skipped_with_index():
+    cfg = Config.from_dict({"cameras": ["x", {"type": "virtual"}, 3]})
+    assert len(cfg.cameras) == 1
+    errors = cfg.validate()
+    assert any("camera 0" in e for e in errors)
+    assert any("camera 2" in e for e in errors)
+
+
+@pytest.mark.parametrize(
+    "section", ["output", "sync", "encoder", "stream", "server", "alignment"]
+)
+def test_non_dict_section_reports_load_error(section):
+    cfg = Config.from_dict({section: "x"})
+    assert getattr(cfg, section) == getattr(Config(), section)
+    errors = cfg.validate()
+    assert errors
+    assert section in errors[0]
+    assert "object" in errors[0]
+
+
+def test_non_list_pair_reports_load_error():
+    cfg = Config.from_dict({"pair": "ab"})
+    assert cfg.pair == []
+    errors = cfg.validate()
+    assert errors
+    assert "pair" in errors[0]
+
+
+@pytest.mark.parametrize("pair", [["a", "b"], [0, True], [0, 1.5]])
+def test_non_integer_pair_entries_report_load_error(pair):
+    cfg = Config.from_dict({"pair": pair})
+    assert cfg.pair == []
+    errors = cfg.validate()
+    assert errors
+    assert "pair" in errors[0]
+
+
+def test_non_string_calibration_dir_reports_load_error():
+    cfg = Config.from_dict({"calibration_dir": 3})
+    assert cfg.calibration_dir == ""
+    errors = cfg.validate()
+    assert errors
+    assert "calibration_dir" in errors[0]

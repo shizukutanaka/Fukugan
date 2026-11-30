@@ -80,14 +80,35 @@ class Config:
     # Explicit stereo pair as camera indices; empty = auto (outermost pair).
     pair: list[int] = field(default_factory=list)
     calibration_dir: str = ""  # directory written by fukugan.calibrate
+    load_errors: list[str] = field(default_factory=list)
 
     # -- construction -----------------------------------------------------
 
     @classmethod
-    def from_dict(cls, data: dict[str, Any]) -> "Config":
+    def from_dict(cls, data: Any) -> "Config":
         cfg = cls()
-        for cam in data.get("cameras", []):
-            cfg.cameras.append(_filtered(CameraConfig, cam))
+        if not isinstance(data, dict):
+            cfg.load_errors.append(
+                f"config must be a JSON object, got {type(data).__name__}"
+            )
+            return cfg
+
+        if "cameras" in data:
+            cameras = data["cameras"]
+            if not isinstance(cameras, list):
+                cfg.load_errors.append(
+                    f"cameras must be a list, got {type(cameras).__name__}"
+                )
+            else:
+                for i, cam in enumerate(cameras):
+                    if not isinstance(cam, dict):
+                        cfg.load_errors.append(
+                            f"camera {i}: entry must be an object, "
+                            f"got {type(cam).__name__}"
+                        )
+                        continue
+                    cfg.cameras.append(_filtered(CameraConfig, cam))
+
         for section, klass in (
             ("output", OutputConfig),
             ("sync", SyncConfig),
@@ -96,10 +117,34 @@ class Config:
             ("server", ServerConfig),
             ("alignment", AlignmentConfig),
         ):
-            if section in data:
-                setattr(cfg, section, _filtered(klass, data[section]))
-        cfg.pair = list(data.get("pair", []))
-        cfg.calibration_dir = str(data.get("calibration_dir", ""))
+            if section not in data:
+                continue
+            value = data[section]
+            if not isinstance(value, dict):
+                cfg.load_errors.append(
+                    f"{section} section must be an object, "
+                    f"got {type(value).__name__}"
+                )
+                continue
+            setattr(cfg, section, _filtered(klass, value))
+
+        if "pair" in data:
+            pair = data["pair"]
+            if not isinstance(pair, list) or any(
+                isinstance(idx, bool) or not isinstance(idx, int) for idx in pair
+            ):
+                cfg.load_errors.append(
+                    "pair must be a list of integer camera indices"
+                )
+            else:
+                cfg.pair = list(pair)
+
+        if "calibration_dir" in data:
+            calibration_dir = data["calibration_dir"]
+            if not isinstance(calibration_dir, str):
+                cfg.load_errors.append("calibration_dir must be a string")
+            else:
+                cfg.calibration_dir = calibration_dir
         return cfg
 
     @classmethod
@@ -140,7 +185,7 @@ class Config:
     # -- validation ---------------------------------------------------------
 
     def validate(self) -> list[str]:
-        errors: list[str] = []
+        errors: list[str] = list(self.load_errors)
         n = len(self.cameras)
         if n < 2:
             errors.append(
