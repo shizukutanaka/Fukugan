@@ -157,8 +157,26 @@ class Config:
 
     @classmethod
     def from_json_file(cls, path: str) -> "Config":
-        with open(path, "r", encoding="utf-8") as fh:
-            return cls.from_dict(json.load(fh))
+        try:
+            with open(path, "r", encoding="utf-8") as fh:
+                data = json.load(fh)
+        except FileNotFoundError:
+            cfg = cls()
+            cfg.load_errors.append(f"config file not found: {path}")
+            return cfg
+        except OSError as exc:
+            cfg = cls()
+            cfg.load_errors.append(
+                f"config file could not be read: {path}: {exc}"
+            )
+            return cfg
+        except json.JSONDecodeError as exc:
+            cfg = cls()
+            cfg.load_errors.append(
+                f"config file is not valid JSON: {path}: {exc}"
+            )
+            return cfg
+        return cls.from_dict(data)
 
     @classmethod
     def default_virtual(cls) -> "Config":
