@@ -34,6 +34,7 @@ from .pipeline import Pipeline
 WEBUI_PATH = os.path.join(os.path.dirname(__file__), "webui", "index.html")
 LOOPBACK_HOSTS = ("127.0.0.1", "localhost", "::1")
 WILDCARD_HOSTS = ("0.0.0.0", "")
+MAX_JSON_BODY_BYTES = 64 * 1024
 
 
 def lan_address() -> str | None:
@@ -163,15 +164,45 @@ class _Handler(BaseHTTPRequestHandler):
                     return False
         return True
 
-    def _read_json_body(self) -> dict:
-        length = int(self.headers.get("Content-Length") or 0)
-        if length <= 0:
+    def _read_json_body(self) -> dict | None:
+        length_header = self.headers.get("Content-Length")
+        if length_header is None:
             return {}
-        raw = self.rfile.read(length)
         try:
-            return json.loads(raw.decode("utf-8"))
-        except (ValueError, UnicodeDecodeError):
+            length = int(length_header)
+        except ValueError:
+            self.close_connection = True
+            self._json(400, {"error": "Content-Length must be an integer"})
+            return None
+        if length < 0:
+            self.close_connection = True
+            self._json(400, {"error": "Content-Length must be non-negative"})
+            return None
+        if length == 0:
             return {}
+        if length > MAX_JSON_BODY_BYTES:
+            self.close_connection = True
+            self._json(400, {
+                "error": "request body is too large "
+                         f"(maximum {MAX_JSON_BODY_BYTES} bytes)",
+            })
+            return None
+        raw = self.rfile.read(length)
+        if len(raw) != length:
+            self._json(400, {"error": "request body is incomplete"})
+            return None
+        try:
+            body = json.loads(raw.decode("utf-8"))
+        except (ValueError, UnicodeDecodeError):
+            self._json(400, {"error": "request body must be valid JSON"})
+            return None
+        if not isinstance(body, dict):
+            self._json(400, {
+                "error": "request body must be a JSON object, "
+                         f"got {type(body).__name__}",
+            })
+            return None
+        return body
 
     # -- GET ----------------------------------------------------------------
 
@@ -265,6 +296,8 @@ class _Handler(BaseHTTPRequestHandler):
             self._json(200, {"ok": True, "status": pipeline.status()})
         elif path == "/api/alignment":
             body = self._read_json_body()
+            if body is None:
+                return
             align = pipeline.cfg.alignment
             for key in ("left_x", "left_y", "right_x", "right_y"):
                 if key in body:

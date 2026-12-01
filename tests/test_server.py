@@ -73,14 +73,17 @@ def running_app():
         thread.join(timeout=5.0)
 
 
-def request(app, method, path, headers=None):
+def request(app, method, path, headers=None, body=None):
+    if body is None and method == "POST":
+        body = b""
+    if isinstance(body, str):
+        body = body.encode("utf-8")
     conn = http.client.HTTPConnection("127.0.0.1", app.address[1], timeout=5)
     try:
-        conn.request(method, path, body=b"" if method == "POST" else None,
-                     headers=headers or {})
+        conn.request(method, path, body=body, headers=headers or {})
         response = conn.getresponse()
-        body = response.read()
-        return response.status, body
+        response_body = response.read()
+        return response.status, response_body
     finally:
         conn.close()
 
@@ -131,3 +134,61 @@ def test_same_host_origin_post_is_allowed(running_app):
     )
     assert status == 200
     assert json.loads(body)["ok"] is True
+
+
+@pytest.mark.parametrize("body", [b"42", b"[]", b'"left_x"'])
+def test_non_object_alignment_body_is_rejected(running_app, body):
+    status, response_body = request(
+        running_app, "POST", "/api/alignment", body=body,
+    )
+    assert status == 400
+    assert "JSON object" in json.loads(response_body)["error"]
+
+
+def test_malformed_alignment_json_is_rejected(running_app):
+    status, body = request(
+        running_app, "POST", "/api/alignment", body=b'{"left_x":',
+    )
+    assert status == 400
+    assert "valid JSON" in json.loads(body)["error"]
+
+
+def test_non_numeric_content_length_is_rejected(running_app):
+    status, body = request(
+        running_app, "POST", "/api/alignment",
+        headers={"Content-Length": "abc"}, body=b"{}",
+    )
+    assert status == 400
+    assert "Content-Length" in json.loads(body)["error"]
+
+
+def test_oversized_content_length_is_rejected(running_app):
+    status, body = request(
+        running_app, "POST", "/api/alignment",
+        body=b" " * (64 * 1024 + 1),
+    )
+    assert status == 400
+    assert "too large" in json.loads(body)["error"]
+
+
+def test_empty_alignment_body_is_a_noop(running_app):
+    status, body = request(running_app, "POST", "/api/alignment")
+    assert status == 200
+    payload = json.loads(body)
+    assert payload["ok"] is True
+    assert payload["alignment"] == {
+        "left_x": 0, "left_y": 0, "right_x": 0, "right_y": 0,
+    }
+
+
+def test_valid_alignment_body_is_applied(running_app):
+    status, body = request(
+        running_app, "POST", "/api/alignment",
+        body=json.dumps({"left_x": 3, "right_y": -2}),
+    )
+    assert status == 200
+    payload = json.loads(body)
+    assert payload["ok"] is True
+    assert payload["alignment"] == {
+        "left_x": 3, "left_y": 0, "right_x": 0, "right_y": -2,
+    }
