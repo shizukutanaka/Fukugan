@@ -193,6 +193,85 @@ def save_calibration(result: CalibrationResult, directory: str) -> None:
     )
 
 
+def _calibration_array(data: dict, key: str) -> np.ndarray:
+    try:
+        value = data[key]
+    except KeyError as exc:
+        raise ValueError(f"calibration field '{key}' is missing") from exc
+    try:
+        array = np.asarray(value)
+    except (TypeError, ValueError) as exc:
+        raise ValueError(
+            f"calibration field '{key}' must be a numeric array: {exc}"
+        ) from exc
+    if array.dtype.kind not in "iuf":
+        raise ValueError(
+            f"calibration field '{key}' must be numeric, "
+            f"got dtype {array.dtype}"
+        )
+    if not np.all(np.isfinite(array)):
+        raise ValueError(
+            f"calibration field '{key}' contains NaN or infinite values"
+        )
+    return array
+
+
+def _require_matrix_shape(array: np.ndarray, key: str) -> None:
+    if array.shape != (3, 3):
+        raise ValueError(
+            f"calibration field '{key}' must have shape (3, 3), "
+            f"got {array.shape}"
+        )
+
+
+def _validate_distortion(array: np.ndarray, key: str) -> None:
+    is_vector = array.ndim == 1 or (array.ndim == 2 and 1 in array.shape)
+    if array.size == 0 or not is_vector:
+        raise ValueError(
+            f"calibration field '{key}' must be a one-dimensional vector "
+            f"with at least one element, got shape {array.shape}"
+        )
+
+
+def _validate_translation(array: np.ndarray) -> None:
+    if array.size != 3:
+        raise ValueError(
+            "calibration field 'translation' must contain exactly 3 "
+            f"elements, got {array.size}"
+        )
+
+
+def _validate_image_size(value) -> tuple[int, int]:
+    if (
+        not isinstance(value, (list, tuple))
+        or len(value) != 2
+        or any(
+            isinstance(dim, bool) or not isinstance(dim, int) or dim <= 0
+            for dim in value
+        )
+    ):
+        raise ValueError(
+            "calibration field 'image_size' must contain exactly two "
+            "positive integers"
+        )
+    return tuple(value)
+
+
+def _calibration_error(data: dict, key: str) -> float:
+    try:
+        value = data[key]
+    except KeyError as exc:
+        raise ValueError(f"calibration field '{key}' is missing") from exc
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise ValueError(f"calibration field '{key}' must be a number")
+    result = float(value)
+    if not np.isfinite(result):
+        raise ValueError(f"calibration field '{key}' must be finite")
+    if result < 0:
+        raise ValueError(f"calibration field '{key}' must be non-negative")
+    return result
+
+
 def load_calibration(directory: str) -> tuple[CalibrationResult, tuple, list[str]]:
     """Load a saved calibration.
 
@@ -203,17 +282,40 @@ def load_calibration(directory: str) -> tuple[CalibrationResult, tuple, list[str
     with open(os.path.join(directory, "calibration.json"), "r",
               encoding="utf-8") as fh:
         data = json.load(fh)
+
+    image_size = _validate_image_size(data.get("image_size"))
+    arrays = {
+        key: _calibration_array(data, key)
+        for key in (
+            "left_camera_matrix",
+            "left_distortion",
+            "right_camera_matrix",
+            "right_distortion",
+            "rotation",
+            "translation",
+        )
+    }
+    for key in ("left_camera_matrix", "right_camera_matrix", "rotation"):
+        _require_matrix_shape(arrays[key], key)
+    _validate_distortion(arrays["left_distortion"], "left_distortion")
+    _validate_distortion(arrays["right_distortion"], "right_distortion")
+    _validate_translation(arrays["translation"])
+    errors = {
+        key: _calibration_error(data, key)
+        for key in ("left_error", "right_error", "stereo_error")
+    }
+
     result = CalibrationResult(
-        image_size=tuple(data["image_size"]),
-        left_camera_matrix=np.array(data["left_camera_matrix"]),
-        left_distortion=np.array(data["left_distortion"]),
-        right_camera_matrix=np.array(data["right_camera_matrix"]),
-        right_distortion=np.array(data["right_distortion"]),
-        rotation=np.array(data["rotation"]),
-        translation=np.array(data["translation"]),
-        left_error=float(data["left_error"]),
-        right_error=float(data["right_error"]),
-        stereo_error=float(data["stereo_error"]),
+        image_size=image_size,
+        left_camera_matrix=arrays["left_camera_matrix"],
+        left_distortion=arrays["left_distortion"],
+        right_camera_matrix=arrays["right_camera_matrix"],
+        right_distortion=arrays["right_distortion"],
+        rotation=arrays["rotation"],
+        translation=arrays["translation"],
+        left_error=errors["left_error"],
+        right_error=errors["right_error"],
+        stereo_error=errors["stereo_error"],
     )
     maps_data = np.load(os.path.join(directory, "maps.npz"))
     maps = (
