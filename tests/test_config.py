@@ -191,6 +191,24 @@ def test_sync_tolerance_accepts_int():
     assert cfg.validate() == []
 
 
+@pytest.mark.parametrize(
+    "tolerance_ms", [float("nan"), float("inf"), float("-inf")]
+)
+def test_sync_tolerance_rejects_non_finite_values(tolerance_ms):
+    data = valid_config_dict()
+    data["sync"]["tolerance_ms"] = tolerance_ms
+    cfg = Config.from_dict(data)
+    assert "sync tolerance_ms must be positive" in cfg.validate()
+
+
+@pytest.mark.parametrize("tolerance_ms", [50.0, 0.1])
+def test_sync_tolerance_accepts_positive_finite_values(tolerance_ms):
+    data = valid_config_dict()
+    data["sync"]["tolerance_ms"] = tolerance_ms
+    cfg = Config.from_dict(data)
+    assert cfg.validate() == []
+
+
 def test_camera_index_type_error_is_load_error_not_exception():
     data = valid_config_dict()
     data["cameras"][0]["index"] = "0"
