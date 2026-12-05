@@ -2,11 +2,14 @@
 texture warped by known homographies. No real camera is involved, but
 the full OpenCV detection + calibration path runs for real."""
 
+import json
+
 import cv2
 import numpy as np
 import pytest
 
 from fukugan.calibrate import (
+    CalibrationResult,
     board_object_points,
     calibrate_pair,
     find_board,
@@ -58,6 +61,53 @@ def make_pairs(n: int = 6, shift: int = 28):
         left_views.append(render_view(tex, quad))
         right_views.append(render_view(tex, quad + np.float32([shift, 3])))
     return left_views, right_views
+
+
+def synthetic_result() -> CalibrationResult:
+    return CalibrationResult(
+        image_size=(64, 48),
+        left_camera_matrix=np.array(
+            [[50.0, 0.0, 32.0], [0.0, 50.0, 24.0], [0.0, 0.0, 1.0]]
+        ),
+        left_distortion=np.zeros((1, 5)),
+        right_camera_matrix=np.array(
+            [[51.0, 0.0, 31.0], [0.0, 51.0, 24.0], [0.0, 0.0, 1.0]]
+        ),
+        right_distortion=np.zeros((1, 5)),
+        rotation=np.eye(3),
+        translation=np.array([[60.0], [0.0], [0.0]]),
+        left_error=0.1,
+        right_error=0.2,
+        stereo_error=0.3,
+    )
+
+
+def calibration_payload() -> dict:
+    result = synthetic_result()
+    return {
+        "image_size": list(result.image_size),
+        "left_camera_matrix": result.left_camera_matrix.tolist(),
+        "left_distortion": result.left_distortion.tolist(),
+        "right_camera_matrix": result.right_camera_matrix.tolist(),
+        "right_distortion": result.right_distortion.tolist(),
+        "rotation": result.rotation.tolist(),
+        "translation": result.translation.tolist(),
+        "left_error": result.left_error,
+        "right_error": result.right_error,
+        "stereo_error": result.stereo_error,
+        "baseline_mm": result.baseline_mm,
+    }
+
+
+def write_calibration_payload(directory, payload: dict) -> None:
+    (directory / "calibration.json").write_text(
+        json.dumps(payload), encoding="utf-8"
+    )
+    zero_map = np.zeros((2, 2), dtype=np.float32)
+    np.savez_compressed(
+        directory / "maps.npz",
+        lmapx=zero_map, lmapy=zero_map, rmapx=zero_map, rmapy=zero_map,
+    )
 
 
 def test_board_object_points_shape():
@@ -114,3 +164,59 @@ def test_calibrate_pair_rejects_mismatched_counts():
     left, right = make_pairs(n=3)
     with pytest.raises(ValueError, match="differ"):
         calibrate_pair(left, right[:2], pattern_size=PATTERN)
+
+
+def test_save_load_roundtrip_accepts_valid_calibration(tmp_path):
+    result = synthetic_result()
+    save_calibration(result, str(tmp_path))
+    loaded, maps, warnings = load_calibration(str(tmp_path))
+    assert warnings == []
+    assert loaded.image_size == result.image_size
+    assert loaded.left_distortion.shape == (1, 5)
+    assert loaded.translation.shape == (3, 1)
+    assert np.allclose(loaded.left_camera_matrix, result.left_camera_matrix)
+    assert np.allclose(loaded.translation, result.translation)
+    assert maps[0][0].shape == (48, 64)
+
+
+def test_load_calibration_rejects_nan_camera_matrix(tmp_path):
+    payload = calibration_payload()
+    payload["left_camera_matrix"][0][0] = float("nan")
+    write_calibration_payload(tmp_path, payload)
+    with pytest.raises(ValueError, match="left_camera_matrix.*NaN"):
+        load_calibration(str(tmp_path))
+
+
+def test_load_calibration_rejects_infinite_error(tmp_path):
+    payload = calibration_payload()
+    payload["right_error"] = float("inf")
+    write_calibration_payload(tmp_path, payload)
+    with pytest.raises(ValueError, match="right_error.*finite"):
+        load_calibration(str(tmp_path))
+
+
+def test_load_calibration_rejects_wrong_matrix_shape(tmp_path):
+    payload = calibration_payload()
+    payload["right_camera_matrix"] = [[1.0]]
+    write_calibration_payload(tmp_path, payload)
+    with pytest.raises(ValueError, match="right_camera_matrix.*shape"):
+        load_calibration(str(tmp_path))
+
+
+@pytest.mark.parametrize(
+    "key, value, match",
+    [
+        ("left_distortion", [[0.0, 0.0], [0.0, 0.0]], "left_distortion"),
+        ("translation", [1.0, 2.0], "translation"),
+        ("image_size", [640, 0], "image_size"),
+        ("stereo_error", -0.1, "stereo_error.*non-negative"),
+    ],
+)
+def test_load_calibration_rejects_invalid_shapes_and_values(
+    tmp_path, key, value, match
+):
+    payload = calibration_payload()
+    payload[key] = value
+    write_calibration_payload(tmp_path, payload)
+    with pytest.raises(ValueError, match=match):
+        load_calibration(str(tmp_path))
