@@ -99,7 +99,7 @@ def calibration_payload() -> dict:
     }
 
 
-def write_calibration_payload(directory, payload: dict) -> None:
+def write_calibration_payload(directory, payload) -> None:
     (directory / "calibration.json").write_text(
         json.dumps(payload), encoding="utf-8"
     )
@@ -177,6 +177,13 @@ def test_save_load_roundtrip_accepts_valid_calibration(tmp_path):
     assert np.allclose(loaded.left_camera_matrix, result.left_camera_matrix)
     assert np.allclose(loaded.translation, result.translation)
     assert maps[0][0].shape == (48, 64)
+
+
+@pytest.mark.parametrize("root", [[], "not an object", 3])
+def test_load_calibration_rejects_non_object_root(tmp_path, root):
+    write_calibration_payload(tmp_path, root)
+    with pytest.raises(ValueError, match="calibration root.*JSON object"):
+        load_calibration(str(tmp_path))
 
 
 def test_load_calibration_rejects_nan_camera_matrix(tmp_path):

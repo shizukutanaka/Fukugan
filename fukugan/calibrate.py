@@ -282,6 +282,11 @@ def load_calibration(directory: str) -> tuple[CalibrationResult, tuple, list[str
     with open(os.path.join(directory, "calibration.json"), "r",
               encoding="utf-8") as fh:
         data = json.load(fh)
+    if not isinstance(data, dict):
+        raise ValueError(
+            f"calibration root must be a JSON object, "
+            f"got {type(data).__name__}"
+        )
 
     image_size = _validate_image_size(data.get("image_size"))
     arrays = {
