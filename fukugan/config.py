@@ -263,10 +263,11 @@ class Config:
             errors.append(
                 f"output bitrate too low: {out.bitrate_kbps} kbps (min 100)"
             )
-        if (
-            not math.isfinite(self.sync.tolerance_ms)
-            or self.sync.tolerance_ms <= 0
-        ):
+        try:
+            tolerance_is_finite = math.isfinite(self.sync.tolerance_ms)
+        except (TypeError, OverflowError):
+            tolerance_is_finite = False
+        if not tolerance_is_finite or self.sync.tolerance_ms <= 0:
             errors.append("sync tolerance_ms must be positive")
         if self.sync.max_hold_frames < 0:
             errors.append("sync max_hold_frames must be >= 0")
