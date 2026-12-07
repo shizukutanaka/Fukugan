@@ -83,8 +83,14 @@ def main(argv: list[str] | None = None) -> int:
 def _run_calibrate(args: argparse.Namespace) -> int:
     import cv2
 
-    left = [cv2.imread(p) for p in args.left]
-    right = [cv2.imread(p) for p in args.right]
+    def read_image(path: str):
+        try:
+            return cv2.imread(path)
+        except cv2.error:
+            return None
+
+    left = [read_image(p) for p in args.left]
+    right = [read_image(p) for p in args.right]
     bad = [p for p, img in zip(args.left + args.right, left + right)
            if img is None]
     if bad:
