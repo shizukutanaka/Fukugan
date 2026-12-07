@@ -209,6 +209,13 @@ def test_sync_tolerance_accepts_positive_finite_values(tolerance_ms):
     assert cfg.validate() == []
 
 
+def test_huge_sync_tolerance_is_validation_error_not_exception():
+    data = valid_config_dict()
+    data["sync"]["tolerance_ms"] = 10**1000
+    cfg = Config.from_dict(data)
+    assert "sync tolerance_ms must be positive" in cfg.validate()
+
+
 def test_camera_index_type_error_is_load_error_not_exception():
     data = valid_config_dict()
     data["cameras"][0]["index"] = "0"
