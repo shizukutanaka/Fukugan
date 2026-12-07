@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import json
 import os
+import tempfile
 import zipfile
 from dataclasses import dataclass
 
@@ -182,6 +183,55 @@ def rectification_maps(result: CalibrationResult):
     return (lmapx, lmapy), (rmapx, rmapy)
 
 
+def _remove_temporary_file(path: str) -> None:
+    try:
+        os.unlink(path)
+    except FileNotFoundError:
+        pass
+
+
+def _write_calibration_json_temp(directory: str, data: dict) -> str:
+    fd, path = tempfile.mkstemp(
+        prefix=".calibration.json.", dir=directory
+    )
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            json.dump(data, fh, indent=2)
+            fh.flush()
+            os.fsync(fh.fileno())
+    except Exception:
+        _remove_temporary_file(path)
+        raise
+    return path
+
+
+def _write_rectification_archive_temp(
+    directory: str, arrays: dict[str, np.ndarray]
+) -> str:
+    fd, path = tempfile.mkstemp(
+        prefix=".maps.", suffix=".npz", dir=directory
+    )
+    try:
+        with os.fdopen(fd, "wb") as fh:
+            np.savez_compressed(fh, **arrays)
+            fh.flush()
+            os.fsync(fh.fileno())
+    except Exception:
+        _remove_temporary_file(path)
+        raise
+    return path
+
+
+def _fsync_directory(directory: str) -> None:
+    if os.name == "nt":
+        return
+    fd = os.open(directory, os.O_RDONLY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
 def save_calibration(result: CalibrationResult, directory: str) -> None:
     os.makedirs(directory, exist_ok=True)
     data = {
@@ -197,14 +247,32 @@ def save_calibration(result: CalibrationResult, directory: str) -> None:
         "stereo_error": result.stereo_error,
         "baseline_mm": result.baseline_mm,
     }
-    with open(os.path.join(directory, "calibration.json"), "w",
-              encoding="utf-8") as fh:
-        json.dump(data, fh, indent=2)
     (lmapx, lmapy), (rmapx, rmapy) = rectification_maps(result)
-    np.savez_compressed(
-        os.path.join(directory, "maps.npz"),
-        lmapx=lmapx, lmapy=lmapy, rmapx=rmapx, rmapy=rmapy,
-    )
+    arrays = {
+        "lmapx": lmapx,
+        "lmapy": lmapy,
+        "rmapx": rmapx,
+        "rmapy": rmapy,
+    }
+    json_temp = None
+    maps_temp = None
+    try:
+        json_temp = _write_calibration_json_temp(directory, data)
+        maps_temp = _write_rectification_archive_temp(directory, arrays)
+        os.replace(
+            maps_temp, os.path.join(directory, "maps.npz")
+        )
+        maps_temp = None
+        os.replace(
+            json_temp, os.path.join(directory, "calibration.json")
+        )
+        json_temp = None
+        _fsync_directory(directory)
+    finally:
+        if json_temp is not None:
+            _remove_temporary_file(json_temp)
+        if maps_temp is not None:
+            _remove_temporary_file(maps_temp)
 
 
 def _calibration_array(data: dict, key: str) -> np.ndarray:
