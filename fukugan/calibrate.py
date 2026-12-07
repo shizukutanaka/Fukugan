@@ -307,15 +307,22 @@ def _read_rectification_archive(path: str) -> dict[str, np.ndarray]:
             raise ValueError(
                 "maps.npz is missing keys: " + ", ".join(missing)
             )
-        try:
-            return {
-                key: maps_data[key] for key in _RECTIFICATION_MAP_KEYS
-            }
-        except (KeyError, OSError, EOFError, ValueError,
-                zipfile.BadZipFile) as exc:
-            raise ValueError(
-                f"maps.npz could not be loaded: {exc}"
-            ) from exc
+        arrays = {}
+        for key in _RECTIFICATION_MAP_KEYS:
+            try:
+                array = maps_data[key]
+            except Exception as exc:
+                raise ValueError(
+                    f"maps.npz could not be loaded: {exc}"
+                ) from exc
+            if not isinstance(array, np.ndarray):
+                raise ValueError(
+                    "maps.npz could not be loaded: "
+                    f"entry '{key}' must be a NumPy array, "
+                    f"got {type(array).__name__}"
+                )
+            arrays[key] = array
+        return arrays
     finally:
         close = getattr(maps_data, "close", None)
         if close is not None:
