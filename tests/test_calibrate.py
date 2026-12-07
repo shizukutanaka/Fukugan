@@ -17,6 +17,8 @@ from fukugan.calibrate import (
     rectification_maps,
     save_calibration,
 )
+from fukugan.config import Config
+from fukugan.pipeline import Pipeline
 
 PATTERN = (9, 6)  # inner corners
 SQUARE_PX = 40
@@ -101,7 +103,7 @@ def calibration_payload() -> dict:
 
 def write_calibration_raw(directory, raw: str) -> None:
     (directory / "calibration.json").write_text(raw, encoding="utf-8")
-    zero_map = np.zeros((2, 2), dtype=np.float32)
+    zero_map = np.zeros((48, 64), dtype=np.float32)
     np.savez_compressed(
         directory / "maps.npz",
         lmapx=zero_map, lmapy=zero_map, rmapx=zero_map, rmapy=zero_map,
@@ -110,6 +112,16 @@ def write_calibration_raw(directory, raw: str) -> None:
 
 def write_calibration_payload(directory, payload: dict) -> None:
     write_calibration_raw(directory, json.dumps(payload))
+
+
+def valid_rectification_arrays(dtype=np.float32) -> dict:
+    zero_map = np.zeros((48, 64), dtype=dtype)
+    return {
+        "lmapx": zero_map.copy(),
+        "lmapy": zero_map.copy(),
+        "rmapx": zero_map.copy(),
+        "rmapy": zero_map.copy(),
+    }
 
 
 def test_board_object_points_shape():
@@ -241,3 +253,74 @@ def test_load_calibration_rejects_invalid_shapes_and_values(
     write_calibration_payload(tmp_path, payload)
     with pytest.raises(ValueError, match=match):
         load_calibration(str(tmp_path))
+
+
+def test_load_calibration_rejects_missing_rectification_map_key(tmp_path):
+    write_calibration_payload(tmp_path, calibration_payload())
+    arrays = valid_rectification_arrays()
+    del arrays["rmapy"]
+    np.savez_compressed(tmp_path / "maps.npz", **arrays)
+    with pytest.raises(ValueError, match="maps\\.npz.*missing keys.*rmapy"):
+        load_calibration(str(tmp_path))
+
+
+@pytest.mark.parametrize("raw", [b"", b"not a zip archive"])
+def test_load_calibration_rejects_corrupt_rectification_maps(tmp_path, raw):
+    write_calibration_payload(tmp_path, calibration_payload())
+    (tmp_path / "maps.npz").write_bytes(raw)
+    with pytest.raises(ValueError, match="maps\\.npz.*could not be loaded"):
+        load_calibration(str(tmp_path))
+
+
+@pytest.mark.parametrize("dtype", [np.float64, np.int32])
+def test_load_calibration_rejects_unexpected_rectification_map_dtype(
+    tmp_path, dtype
+):
+    write_calibration_payload(tmp_path, calibration_payload())
+    np.savez_compressed(
+        tmp_path / "maps.npz", **valid_rectification_arrays(dtype=dtype)
+    )
+    with pytest.raises(ValueError, match="lmapx.*dtype float32"):
+        load_calibration(str(tmp_path))
+
+
+def test_load_calibration_rejects_wrong_rectification_map_shape(tmp_path):
+    write_calibration_payload(tmp_path, calibration_payload())
+    arrays = {
+        key: np.zeros((24, 32), dtype=np.float32)
+        for key in ("lmapx", "lmapy", "rmapx", "rmapy")
+    }
+    np.savez_compressed(tmp_path / "maps.npz", **arrays)
+    with pytest.raises(ValueError, match="lmapx.*shape"):
+        load_calibration(str(tmp_path))
+
+
+def test_load_calibration_rejects_mismatched_rectification_map_shapes(tmp_path):
+    write_calibration_payload(tmp_path, calibration_payload())
+    arrays = valid_rectification_arrays()
+    arrays["lmapy"] = np.zeros((24, 32), dtype=np.float32)
+    np.savez_compressed(tmp_path / "maps.npz", **arrays)
+    with pytest.raises(ValueError, match="lmapy.*shape"):
+        load_calibration(str(tmp_path))
+
+
+def test_load_calibration_rejects_non_finite_rectification_maps(tmp_path):
+    write_calibration_payload(tmp_path, calibration_payload())
+    arrays = valid_rectification_arrays()
+    arrays["lmapx"].fill(np.nan)
+    np.savez_compressed(tmp_path / "maps.npz", **arrays)
+    with pytest.raises(ValueError, match="lmapx.*NaN or infinite"):
+        load_calibration(str(tmp_path))
+
+
+def test_pipeline_corrupt_rectification_maps_degrade_with_reason(tmp_path):
+    write_calibration_payload(tmp_path, calibration_payload())
+    (tmp_path / "maps.npz").write_bytes(b"")
+    cfg = Config.default_virtual()
+    cfg.calibration_dir = str(tmp_path)
+    pipeline = Pipeline(cfg)
+    pipeline._load_calibration()
+    assert pipeline._rectify_maps is None
+    assert len(pipeline._calibration_warnings) == 1
+    assert "could not be loaded" in pipeline._calibration_warnings[0]
+    assert "running without rectification" in pipeline._calibration_warnings[0]

@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import json
 import os
+import zipfile
 from dataclasses import dataclass
 
 import cv2
@@ -272,6 +273,69 @@ def _calibration_error(data: dict, key: str) -> float:
     return result
 
 
+_RECTIFICATION_MAP_KEYS = ("lmapx", "lmapy", "rmapx", "rmapy")
+
+
+def _read_rectification_archive(path: str) -> dict[str, np.ndarray]:
+    try:
+        maps_data = np.load(path)
+    except (OSError, EOFError, ValueError, zipfile.BadZipFile) as exc:
+        raise ValueError(f"maps.npz could not be loaded: {exc}") from exc
+    try:
+        if not isinstance(maps_data, np.lib.npyio.NpzFile):
+            raise ValueError(
+                "maps.npz could not be loaded: expected an NPZ archive"
+            )
+        missing = [
+            key for key in _RECTIFICATION_MAP_KEYS
+            if key not in maps_data.files
+        ]
+        if missing:
+            raise ValueError(
+                "maps.npz is missing keys: " + ", ".join(missing)
+            )
+        try:
+            return {
+                key: maps_data[key] for key in _RECTIFICATION_MAP_KEYS
+            }
+        except (KeyError, OSError, EOFError, ValueError,
+                zipfile.BadZipFile) as exc:
+            raise ValueError(
+                f"maps.npz could not be loaded: {exc}"
+            ) from exc
+    finally:
+        close = getattr(maps_data, "close", None)
+        if close is not None:
+            close()
+
+
+def _validate_rectification_maps(
+    arrays: dict[str, np.ndarray], image_size: tuple[int, int]
+):
+    expected_shape = (image_size[1], image_size[0])
+    for key in _RECTIFICATION_MAP_KEYS:
+        array = arrays[key]
+        if array.dtype != np.dtype(np.float32):
+            raise ValueError(
+                f"rectification map '{key}' must have dtype float32, "
+                f"got {array.dtype}"
+            )
+        if array.shape != expected_shape:
+            raise ValueError(
+                f"rectification map '{key}' must have shape "
+                f"{expected_shape} for image_size {image_size}, "
+                f"got {array.shape}"
+            )
+        if not np.all(np.isfinite(array)):
+            raise ValueError(
+                f"rectification map '{key}' contains NaN or infinite values"
+            )
+    return (
+        (arrays["lmapx"], arrays["lmapy"]),
+        (arrays["rmapx"], arrays["rmapy"]),
+    )
+
+
 def load_calibration(directory: str) -> tuple[CalibrationResult, tuple, list[str]]:
     """Load a saved calibration.
 
@@ -322,11 +386,10 @@ def load_calibration(directory: str) -> tuple[CalibrationResult, tuple, list[str
         right_error=errors["right_error"],
         stereo_error=errors["stereo_error"],
     )
-    maps_data = np.load(os.path.join(directory, "maps.npz"))
-    maps = (
-        (maps_data["lmapx"], maps_data["lmapy"]),
-        (maps_data["rmapx"], maps_data["rmapy"]),
+    map_arrays = _read_rectification_archive(
+        os.path.join(directory, "maps.npz")
     )
+    maps = _validate_rectification_maps(map_arrays, image_size)
     warnings: list[str] = []
     if not result.quality_ok:
         warnings.append(
