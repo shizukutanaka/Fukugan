@@ -229,6 +229,68 @@ def test_save_load_roundtrip_accepts_valid_calibration(tmp_path):
     assert maps[0][0].shape == (48, 64)
 
 
+def test_save_calibration_json_write_failure_preserves_existing_files(
+    tmp_path, monkeypatch
+):
+    save_calibration(synthetic_result(), str(tmp_path))
+    json_path = tmp_path / "calibration.json"
+    maps_path = tmp_path / "maps.npz"
+    original_json = json_path.read_bytes()
+    original_maps = maps_path.read_bytes()
+
+    def partial_dump(data, fh, indent=None):
+        fh.write('{"image_size": [64, 48], "left_camera_matrix"')
+        fh.flush()
+        raise OSError("simulated disk full during json write")
+
+    monkeypatch.setattr(json, "dump", partial_dump)
+    replacement = synthetic_result()
+    replacement.left_camera_matrix[0, 0] = 70.0
+    with pytest.raises(OSError, match="simulated disk full"):
+        save_calibration(replacement, str(tmp_path))
+
+    assert json_path.read_bytes() == original_json
+    assert maps_path.read_bytes() == original_maps
+    loaded, _, _ = load_calibration(str(tmp_path))
+    assert loaded.left_camera_matrix[0, 0] == 50.0
+    assert sorted(path.name for path in tmp_path.iterdir()) == [
+        "calibration.json", "maps.npz"
+    ]
+
+
+def test_save_calibration_npz_write_failure_preserves_existing_files(
+    tmp_path, monkeypatch
+):
+    save_calibration(synthetic_result(), str(tmp_path))
+    json_path = tmp_path / "calibration.json"
+    maps_path = tmp_path / "maps.npz"
+    original_json = json_path.read_bytes()
+    original_maps = maps_path.read_bytes()
+
+    def partial_savez(file, **arrays):
+        if hasattr(file, "write"):
+            file.write(b"PK\x03\x04partial-npz")
+            file.flush()
+        else:
+            with open(file, "wb") as fh:
+                fh.write(b"PK\x03\x04partial-npz")
+        raise OSError("simulated disk full during npz write")
+
+    monkeypatch.setattr(np, "savez_compressed", partial_savez)
+    replacement = synthetic_result()
+    replacement.left_camera_matrix[0, 0] = 70.0
+    with pytest.raises(OSError, match="simulated disk full"):
+        save_calibration(replacement, str(tmp_path))
+
+    assert json_path.read_bytes() == original_json
+    assert maps_path.read_bytes() == original_maps
+    loaded, _, _ = load_calibration(str(tmp_path))
+    assert loaded.left_camera_matrix[0, 0] == 50.0
+    assert sorted(path.name for path in tmp_path.iterdir()) == [
+        "calibration.json", "maps.npz"
+    ]
+
+
 @pytest.mark.parametrize(
     "raw, type_name",
     [
