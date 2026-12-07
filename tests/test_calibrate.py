@@ -180,6 +180,27 @@ def test_calibrate_pair_rejects_mismatched_counts():
         calibrate_pair(left, right[:2], pattern_size=PATTERN)
 
 
+def test_calibrate_pair_rejects_mismatched_eye_dimensions():
+    left = [np.zeros((480, 640, 3), dtype=np.uint8) for _ in range(5)]
+    right = [np.zeros((480, 640, 3), dtype=np.uint8) for _ in range(5)]
+    right[4] = np.zeros((360, 480, 3), dtype=np.uint8)
+    with pytest.raises(
+        ValueError, match="pair 4: left/right image sizes differ"
+    ):
+        calibrate_pair(left, right, pattern_size=PATTERN)
+
+
+def test_calibrate_pair_rejects_inconsistent_dimensions_across_pairs():
+    left = [np.zeros((480, 640, 3), dtype=np.uint8) for _ in range(5)]
+    right = [np.zeros((480, 640, 3), dtype=np.uint8) for _ in range(5)]
+    left[3] = np.zeros((360, 640, 3), dtype=np.uint8)
+    right[3] = np.zeros((360, 640, 3), dtype=np.uint8)
+    with pytest.raises(
+        ValueError, match="pair 3: image size .* differs from earlier pairs"
+    ):
+        calibrate_pair(left, right, pattern_size=PATTERN)
+
+
 def test_save_load_roundtrip_accepts_valid_calibration(tmp_path):
     result = synthetic_result()
     save_calibration(result, str(tmp_path))

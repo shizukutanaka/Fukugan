@@ -89,9 +89,22 @@ def calibrate_pair(
     notes: list[str] = []
     image_size: tuple[int, int] | None = None
     for i, (limg, rimg) in enumerate(zip(left_images, right_images)):
+        lsize = (limg.shape[1], limg.shape[0])
+        rsize = (rimg.shape[1], rimg.shape[0])
+        if lsize != rsize:
+            raise ValueError(
+                f"pair {i}: left/right image sizes differ: "
+                f"{lsize[0]}x{lsize[1]} vs {rsize[0]}x{rsize[1]}"
+            )
+        if image_size is None:
+            image_size = lsize
+        elif lsize != image_size:
+            raise ValueError(
+                f"pair {i}: image size {lsize[0]}x{lsize[1]} differs "
+                f"from earlier pairs ({image_size[0]}x{image_size[1]})"
+            )
         lgray = cv2.cvtColor(limg, cv2.COLOR_BGR2GRAY)
         rgray = cv2.cvtColor(rimg, cv2.COLOR_BGR2GRAY)
-        image_size = (lgray.shape[1], lgray.shape[0])
         lok, lcorn = find_board(lgray, pattern_size)
         rok, rcorn = find_board(rgray, pattern_size)
         if lok and rok:
