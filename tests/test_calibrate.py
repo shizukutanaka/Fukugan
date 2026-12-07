@@ -99,15 +99,17 @@ def calibration_payload() -> dict:
     }
 
 
-def write_calibration_payload(directory, payload: dict) -> None:
-    (directory / "calibration.json").write_text(
-        json.dumps(payload), encoding="utf-8"
-    )
+def write_calibration_raw(directory, raw: str) -> None:
+    (directory / "calibration.json").write_text(raw, encoding="utf-8")
     zero_map = np.zeros((2, 2), dtype=np.float32)
     np.savez_compressed(
         directory / "maps.npz",
         lmapx=zero_map, lmapy=zero_map, rmapx=zero_map, rmapy=zero_map,
     )
+
+
+def write_calibration_payload(directory, payload: dict) -> None:
+    write_calibration_raw(directory, json.dumps(payload))
 
 
 def test_board_object_points_shape():
@@ -177,6 +179,25 @@ def test_save_load_roundtrip_accepts_valid_calibration(tmp_path):
     assert np.allclose(loaded.left_camera_matrix, result.left_camera_matrix)
     assert np.allclose(loaded.translation, result.translation)
     assert maps[0][0].shape == (48, 64)
+
+
+@pytest.mark.parametrize(
+    "raw, type_name",
+    [
+        ("[]", "list"),
+        ('"x"', "str"),
+        ("123", "int"),
+        ("null", "NoneType"),
+        ("true", "bool"),
+    ],
+)
+def test_load_calibration_rejects_non_object_root(tmp_path, raw, type_name):
+    write_calibration_raw(tmp_path, raw)
+    with pytest.raises(
+        ValueError,
+        match=f"root must be a JSON object, got {type_name}",
+    ):
+        load_calibration(str(tmp_path))
 
 
 def test_load_calibration_rejects_nan_camera_matrix(tmp_path):
