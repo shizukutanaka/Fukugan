@@ -9,6 +9,7 @@ import fukugan.pipeline as pipeline_mod
 from fukugan.config import Config
 from fukugan.encoder import EncoderChoice
 from fukugan.pipeline import HlsOutputMonitor, Pipeline
+from fukugan.sync import FrameSynchronizer
 
 
 def write_playlist(path, body: str, stamp_ns: int) -> None:
@@ -349,3 +350,73 @@ def test_reconnected_input_returns_fresh_frames_and_clears_degraded_state(monkey
         pipeline.stop()
         if loop is not None:
             loop.join(timeout=1)
+
+
+def sync_probe_frame(value: int) -> np.ndarray:
+    return np.full((4, 4, 3), value, dtype=np.uint8)
+
+
+def test_reference_timestamp_does_not_follow_stopped_center_camera():
+    tick = 0.1
+    histories = [
+        [(0.0, sync_probe_frame(10)), (tick, sync_probe_frame(20))],
+        [(0.0, sync_probe_frame(11))],
+        [(0.0, sync_probe_frame(12)), (tick, sync_probe_frame(30))],
+    ]
+
+    reference = Pipeline._reference_ts(
+        histories, ref=1, pair=(0, 2), tolerance_ms=50
+    )
+
+    assert reference == tick
+    result = FrameSynchronizer(
+        3, tolerance_ms=50, max_hold_frames=0
+    ).synchronize(histories, reference)
+    assert result.frames[0][0, 0, 0] == 20
+    assert result.frames[2][0, 0, 0] == 30
+    assert result.dead[1] is True
+    assert any(
+        "input 1" in reason and "marked stopped" in reason
+        for reason in result.reasons
+    )
+
+
+def test_reference_timestamp_does_not_follow_skewed_center_camera():
+    t = 2.0
+    histories = [
+        [(t, sync_probe_frame(20))],
+        [(t + 0.5, sync_probe_frame(21))],
+        [(t - 0.01, sync_probe_frame(30))],
+    ]
+
+    reference = Pipeline._reference_ts(
+        histories, ref=1, pair=(0, 2), tolerance_ms=50
+    )
+
+    assert reference == t
+    result = FrameSynchronizer(
+        3, tolerance_ms=50, max_hold_frames=0
+    ).synchronize(histories, reference)
+    assert result.frames[0][0, 0, 0] == 20
+    assert result.frames[2][0, 0, 0] == 30
+    assert result.dead[1] is True
+    assert any(
+        "input 1" in reason and "marked stopped" in reason
+        for reason in result.reasons
+    )
+
+
+def test_reference_timestamp_prefers_center_camera_within_tolerance():
+    t = 2.0
+    center_ts = t + 0.02
+    histories = [
+        [(t, sync_probe_frame(20))],
+        [(center_ts, sync_probe_frame(21))],
+        [(t - 0.01, sync_probe_frame(30))],
+    ]
+
+    reference = Pipeline._reference_ts(
+        histories, ref=1, pair=(0, 2), tolerance_ms=50
+    )
+
+    assert reference == center_ts
