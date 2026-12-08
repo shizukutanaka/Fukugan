@@ -42,13 +42,43 @@ class StereoComposer:
         self.right_offset = right_offset
         self.rectify_maps = rectify_maps  # ((lmapx, lmapy), (rmapx, rmapy))
 
+    def _rectification_mismatch(self, frame: np.ndarray, eye: int) -> str | None:
+        if self.rectify_maps is None:
+            return None
+        mapx, _ = self.rectify_maps[eye]
+        if frame.shape[1] == mapx.shape[1] and frame.shape[0] == mapx.shape[0]:
+            return None
+        label = "left" if eye == 0 else "right"
+        return (
+            f"{label} camera frame is {frame.shape[1]}x{frame.shape[0]}, "
+            f"but rectification calibration expects "
+            f"{mapx.shape[1]}x{mapx.shape[0]}"
+        )
+
+    def _rectification_problem(
+        self, left: np.ndarray, right: np.ndarray
+    ) -> str | None:
+        mismatches = [
+            problem
+            for problem in (
+                self._rectification_mismatch(left, 0),
+                self._rectification_mismatch(right, 1),
+            )
+            if problem is not None
+        ]
+        if not mismatches:
+            return None
+        return (
+            "rectification not applied: " + "; ".join(mismatches)
+            + "; disabled for both eyes to keep the stereo pair consistent"
+        )
+
     def _prepare(self, frame: np.ndarray, eye: int,
-                 offset: tuple[int, int]) -> np.ndarray:
+                 offset: tuple[int, int], use_rectify: bool) -> np.ndarray:
         img = frame
-        if self.rectify_maps is not None:
+        if use_rectify:
             mapx, mapy = self.rectify_maps[eye]
-            if img.shape[1] == mapx.shape[1] and img.shape[0] == mapx.shape[0]:
-                img = cv2.remap(img, mapx, mapy, cv2.INTER_LINEAR)
+            img = cv2.remap(img, mapx, mapy, cv2.INTER_LINEAR)
         img = translate(img, offset[0], offset[1])
         if img.shape[1] != self.eye_w or img.shape[0] != self.out_h:
             img = cv2.resize(img, (self.eye_w, self.out_h),
@@ -56,9 +86,17 @@ class StereoComposer:
         return img
 
     def compose(self, left: np.ndarray, right: np.ndarray) -> np.ndarray:
+        use_rectify = (
+            self.rectify_maps is not None
+            and self._rectification_problem(left, right) is None
+        )
         out = np.zeros((self.out_h, self.out_w, 3), dtype=np.uint8)
-        out[:, 0 : self.eye_w] = self._prepare(left, 0, self.left_offset)
-        out[:, self.eye_w :] = self._prepare(right, 1, self.right_offset)
+        out[:, 0 : self.eye_w] = self._prepare(
+            left, 0, self.left_offset, use_rectify
+        )
+        out[:, self.eye_w :] = self._prepare(
+            right, 1, self.right_offset, use_rectify
+        )
         return out
 
     def compose_with_fallback(
@@ -92,4 +130,7 @@ class StereoComposer:
             )
         if left is None or right is None:
             return None, reasons + ["both eyes could not be filled"]
+        rectification_problem = self._rectification_problem(left, right)
+        if rectification_problem is not None:
+            reasons.append(rectification_problem)
         return self.compose(left, right), reasons

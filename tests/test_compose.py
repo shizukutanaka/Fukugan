@@ -63,3 +63,39 @@ def test_fallback_fails_when_no_substitute():
     out, reasons = comp.compose_with_fallback(frames, (0, 2), 1)
     assert out is None
     assert reasons
+
+
+def shifting_rectification_maps(width: int = 8, height: int = 8):
+    y, x = np.mgrid[0:height, 0:width].astype(np.float32)
+    mapx = np.clip(x + 1, 0, width - 1).astype(np.float32)
+    mapy = y.copy()
+    return (mapx, mapy), (mapx.copy(), mapy.copy())
+
+
+def test_mismatched_input_size_disables_rectification_for_both_eyes():
+    left = np.zeros((8, 8, 3), dtype=np.uint8)
+    left[4, 4] = (255, 255, 255)
+    right = np.zeros((6, 6, 3), dtype=np.uint8)
+    comp = StereoComposer(16, 8, rectify_maps=shifting_rectification_maps())
+
+    out = comp.compose(left, right)
+
+    assert out[4, 4, 0] == 255
+    assert out[4, 3, 0] == 0
+
+
+def test_mismatched_input_size_reports_rectification_fallback():
+    left = np.zeros((8, 8, 3), dtype=np.uint8)
+    right = np.zeros((6, 6, 3), dtype=np.uint8)
+    comp = StereoComposer(16, 8, rectify_maps=shifting_rectification_maps())
+
+    out, reasons = comp.compose_with_fallback([left, right], (0, 1), 0)
+
+    assert out is not None
+    assert any(
+        "rectification not applied" in reason
+        and "right camera frame" in reason
+        and "6x6" in reason
+        and "8x8" in reason
+        for reason in reasons
+    )
