@@ -417,7 +417,9 @@ class Pipeline:
             if now < next_tick:
                 time.sleep(min(next_tick - now, 0.005))
                 continue
-            next_tick = max(next_tick + period, now)
+            next_tick += period
+            if next_tick < now:
+                next_tick = now + period
             history_snapshot = [list(h) for h in histories]
             missing_pair = [i for i in pair if not history_snapshot[i]]
             if missing_pair:

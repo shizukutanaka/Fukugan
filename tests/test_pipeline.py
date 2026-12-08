@@ -1045,6 +1045,88 @@ def test_reference_timestamp_rejects_future_pair_timestamp_in_two_camera_setup()
     )
 
 
+class BlockingWriteStdin:
+    def __init__(self, block_on: int):
+        self.block_on = block_on
+        self.blocked = threading.Event()
+        self.release = threading.Event()
+        self.calls = 0
+        self.writes = []
+
+    def write(self, data: bytes) -> int:
+        self.calls += 1
+        call = self.calls
+        if call == self.block_on:
+            self.blocked.set()
+            self.release.wait(timeout=2.0)
+        self.writes.append((call, time.monotonic()))
+        return len(data)
+
+    def close(self) -> None:
+        pass
+
+
+def test_output_pacing_does_not_burst_after_an_encoder_stall(monkeypatch):
+    cfg = Config.default_virtual()
+    for camera in cfg.cameras:
+        camera.width = 8
+        camera.height = 8
+    cfg.output.width = 16
+    cfg.output.height = 8
+    cfg.output.fps = 50
+
+    sources = [SwitchableSource(10), SwitchableSource(20)]
+    created = []
+
+    def fake_make_source(cam_cfg, *, virtual_parallax=24):
+        source = sources[len(created)]
+        created.append(source)
+        return source
+
+    process = FakeProcess()
+    blocking_stdin = BlockingWriteStdin(block_on=3)
+    process.stdin = blocking_stdin
+
+    def fake_start_ffmpeg(self):
+        self._proc = process
+
+    monkeypatch.setattr(pipeline_mod, "make_source", fake_make_source)
+    monkeypatch.setattr(
+        pipeline_mod, "select_encoder",
+        lambda preference, preset: EncoderChoice("libx264", False, "test"),
+    )
+    monkeypatch.setattr(Pipeline, "_start_ffmpeg", fake_start_ffmpeg)
+
+    pipeline = Pipeline(cfg)
+    loop = None
+    try:
+        ok, message = pipeline.start()
+        assert ok, message
+        loop = threading.Thread(target=pipeline.run_forever, daemon=True)
+        loop.start()
+        assert blocking_stdin.blocked.wait(timeout=1.0)
+        time.sleep(0.12)
+        blocking_stdin.release.set()
+
+        deadline = time.monotonic() + 1.0
+        while len(blocking_stdin.writes) < 6 and time.monotonic() < deadline:
+            time.sleep(0.002)
+        assert len(blocking_stdin.writes) >= 6
+    finally:
+        blocking_stdin.release.set()
+        pipeline.stop()
+        if loop is not None:
+            loop.join(timeout=1)
+
+    blocked_pos = next(
+        i for i, (call, _) in enumerate(blocking_stdin.writes) if call == 3
+    )
+    post_stall = blocking_stdin.writes[blocked_pos + 1:]
+    assert len(post_stall) >= 2
+    first_to_second_gap = post_stall[1][1] - post_stall[0][1]
+    assert first_to_second_gap >= 0.5 / cfg.output.fps
+
+
 class BackwardTimestampSource:
     def __init__(self, stop: threading.Event):
         self.stop = stop
