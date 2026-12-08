@@ -89,6 +89,7 @@ class Pipeline:
             "sync_events": 0,
         }
         self._lock = threading.Lock()
+        self._alignment_lock = threading.Lock()
         self._stop = threading.Event()
         self._capture_stop = threading.Event()
         self._threads: list[threading.Thread] = []
@@ -100,6 +101,21 @@ class Pipeline:
         self._latest_preview: np.ndarray | None = None
         self._calibration_warnings: list[str] = []
         self._started_at: float | None = None
+
+    def update_alignment(self, updates: dict[str, int]) -> tuple[int, int, int, int]:
+        with self._alignment_lock:
+            align = self.cfg.alignment
+            for key, value in updates.items():
+                setattr(align, key, value)
+            return self._alignment_snapshot_locked()
+
+    def alignment_snapshot(self) -> tuple[int, int, int, int]:
+        with self._alignment_lock:
+            return self._alignment_snapshot_locked()
+
+    def _alignment_snapshot_locked(self) -> tuple[int, int, int, int]:
+        align = self.cfg.alignment
+        return align.left_x, align.left_y, align.right_x, align.right_y
 
     # -- lifecycle --------------------------------------------------------
 
@@ -375,10 +391,11 @@ class Pipeline:
             )
             return state, reader_error
 
+        left_x, left_y, right_x, right_y = self.alignment_snapshot()
         composer = StereoComposer(
             cfg.output.width, cfg.output.height,
-            left_offset=(cfg.alignment.left_x, cfg.alignment.left_y),
-            right_offset=(cfg.alignment.right_x, cfg.alignment.right_y),
+            left_offset=(left_x, left_y),
+            right_offset=(right_x, right_y),
             rectify_maps=getattr(self, "_rectify_maps", None),
         )
         capture_fingerprint = self._capture_fingerprint()
