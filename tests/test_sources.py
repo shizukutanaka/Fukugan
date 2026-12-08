@@ -1,7 +1,10 @@
 import numpy as np
+import pytest
 
 from fukugan.config import CameraConfig
 from fukugan.sources import (
+    DeviceCameraSource,
+    SourceError,
     VirtualCameraSource,
     draw_frame_counter,
     read_frame_counter,
@@ -51,3 +54,11 @@ def test_virtual_source_produces_frames_at_rate():
     src.close()
     assert got >= 10
     assert src.counter == got
+
+
+@pytest.mark.parametrize("index", [2**31, 10**1000])
+def test_oversized_device_index_is_source_error_not_cv2_exception(index):
+    src = DeviceCameraSource(CameraConfig(type="device", index=index))
+
+    with pytest.raises(SourceError, match="cannot open device index"):
+        src.open()
