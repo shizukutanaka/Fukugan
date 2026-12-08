@@ -442,6 +442,142 @@ def test_reconnected_input_returns_fresh_frames_and_clears_degraded_state(monkey
             loop.join(timeout=1)
 
 
+def test_total_input_stop_is_reported_degraded_instead_of_running(monkeypatch):
+    cfg = Config.default_virtual()
+    for camera in cfg.cameras:
+        camera.width = 8
+        camera.height = 8
+    cfg.output.width = 16
+    cfg.output.height = 8
+    cfg.output.fps = 50
+    cfg.sync.tolerance_ms = 40
+    cfg.sync.max_hold_frames = 2
+
+    sources = [SwitchableSource(10), SwitchableSource(20)]
+    created = []
+
+    def fake_make_source(cam_cfg, *, virtual_parallax=24):
+        source = sources[len(created)]
+        created.append(source)
+        return source
+
+    def fake_start_ffmpeg(self):
+        self._proc = FakeProcess()
+
+    monkeypatch.setattr(pipeline_mod, "make_source", fake_make_source)
+    monkeypatch.setattr(
+        pipeline_mod, "select_encoder",
+        lambda preference, preset: EncoderChoice("libx264", False, "test"),
+    )
+    monkeypatch.setattr(Pipeline, "_start_ffmpeg", fake_start_ffmpeg)
+
+    pipeline = Pipeline(cfg)
+    loop = None
+    try:
+        ok, message = pipeline.start()
+        assert ok, message
+        loop = threading.Thread(target=pipeline.run_forever, daemon=True)
+        loop.start()
+
+        deadline = time.monotonic() + 1
+        while (
+            (right_eye_value(pipeline) != 20 or pipeline.state != "running")
+            and time.monotonic() < deadline
+        ):
+            time.sleep(0.005)
+        assert right_eye_value(pipeline) == 20
+        assert pipeline.state == "running"
+
+        for source in sources:
+            source.live = False
+        deadline = time.monotonic() + 1
+        while time.monotonic() < deadline:
+            stopped_inputs = {
+                int(reason.split()[1].rstrip(":"))
+                for reason in pipeline.reasons
+                if reason.startswith("input ") and "marked stopped" in reason
+            }
+            if pipeline.state == "degraded" and stopped_inputs == {0, 1}:
+                break
+            time.sleep(0.005)
+        else:
+            raise AssertionError(
+                f"total input stop was not reported: state={pipeline.state}, "
+                f"reasons={pipeline.reasons}"
+            )
+    finally:
+        pipeline.stop()
+        if loop is not None:
+            loop.join(timeout=1)
+
+
+class SilentSource:
+    def open(self):
+        pass
+
+    def read(self):
+        time.sleep(0.001)
+        return None
+
+    def close(self):
+        pass
+
+
+def test_pair_that_never_produces_frames_is_not_reported_running(monkeypatch):
+    cfg = Config.default_virtual()
+    for camera in cfg.cameras:
+        camera.width = 8
+        camera.height = 8
+    cfg.output.width = 16
+    cfg.output.height = 8
+    cfg.output.fps = 50
+    cfg.sync.tolerance_ms = 40
+    cfg.sync.max_hold_frames = 2
+
+    def fake_make_source(cam_cfg, *, virtual_parallax=24):
+        return SilentSource()
+
+    def fake_start_ffmpeg(self):
+        self._proc = FakeProcess()
+
+    monkeypatch.setattr(pipeline_mod, "make_source", fake_make_source)
+    monkeypatch.setattr(
+        pipeline_mod, "select_encoder",
+        lambda preference, preset: EncoderChoice("libx264", False, "test"),
+    )
+    monkeypatch.setattr(Pipeline, "_start_ffmpeg", fake_start_ffmpeg)
+
+    pipeline = Pipeline(cfg)
+    loop = None
+    try:
+        ok, message = pipeline.start()
+        assert ok, message
+        loop = threading.Thread(target=pipeline.run_forever, daemon=True)
+        loop.start()
+
+        deadline = time.monotonic() + 1
+        while time.monotonic() < deadline:
+            if pipeline.state == "degraded" and any(
+                "no frames arriving" in reason for reason in pipeline.reasons
+            ):
+                break
+            time.sleep(0.005)
+        else:
+            raise AssertionError(
+                f"silent inputs were not reported: state={pipeline.state}, "
+                f"reasons={pipeline.reasons}"
+            )
+        assert pipeline.stats["frames_composed"] == 0
+        time.sleep(0.1)
+        assert any(
+            "no frames arriving" in reason for reason in pipeline.reasons
+        )
+    finally:
+        pipeline.stop()
+        if loop is not None:
+            loop.join(timeout=1)
+
+
 def test_recovered_pair_camera_is_followed_after_all_inputs_stop(monkeypatch):
     cfg = Config()
     cfg.cameras = [
@@ -723,6 +859,22 @@ def test_reference_timestamp_ignores_stale_inputs_after_partial_recovery():
         [(1.0, sync_probe_frame(20))],
         [(1.0, sync_probe_frame(21))],
         [(now, sync_probe_frame(99))],
+    ]
+
+    reference = Pipeline._reference_ts(
+        histories, ref=1, pair=(0, 2), tolerance_ms=50, now=now,
+        stale_after_ms=[100.0, 100.0, 100.0],
+    )
+
+    assert reference == now
+
+
+def test_reference_timestamp_advances_when_every_input_is_stale():
+    now = 2.0
+    histories = [
+        [(1.0, sync_probe_frame(20))],
+        [(1.0, sync_probe_frame(21))],
+        [(1.0, sync_probe_frame(30))],
     ]
 
     reference = Pipeline._reference_ts(

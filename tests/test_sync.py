@@ -70,6 +70,12 @@ def test_input_declared_dead_after_hold_limit():
     assert result is not None
     assert result.dead[1] is True
     assert any("marked stopped" in r for r in result.reasons)
+    t = 5.0
+    result = syncer.synchronize(
+        [hist((t, 11)), hist((t + 5.0, 21))], reference_ts=t
+    )
+    assert result.dead[1] is True
+    assert any("marked stopped" in r for r in result.reasons)
     # Reviving works.
     syncer.reset_input(1)
     result = syncer.synchronize(

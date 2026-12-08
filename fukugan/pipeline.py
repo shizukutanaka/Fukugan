@@ -344,6 +344,7 @@ class Pipeline:
         stop = self._stop
 
         def start_capture():
+            started_at = time.monotonic()
             sources = list(self._sources)
             source_ok = list(self._source_ok)
             histories = list(self._histories)
@@ -368,6 +369,7 @@ class Pipeline:
                 histories,
                 syncer,
                 stale_after_ms,
+                started_at,
             )
             return state, reader_error
 
@@ -383,7 +385,8 @@ class Pipeline:
             self._terminate_encoder()
             self._fail(reader_error)
             return
-        pair, ref, histories, syncer, stale_after_ms = capture_state
+        (pair, ref, histories, syncer, stale_after_ms,
+         capture_started_at) = capture_state
 
         period = 1.0 / cfg.output.fps
         next_tick = time.monotonic()
@@ -404,7 +407,8 @@ class Pipeline:
                     self._terminate_encoder()
                     self._fail(reader_error)
                     return
-                pair, ref, histories, syncer, stale_after_ms = capture_state
+                (pair, ref, histories, syncer, stale_after_ms,
+                 capture_started_at) = capture_state
                 capture_fingerprint = self._capture_fingerprint()
                 last_reference_ts = None
             now = time.monotonic()
@@ -413,8 +417,14 @@ class Pipeline:
                 continue
             next_tick = max(next_tick + period, now)
             history_snapshot = [list(h) for h in histories]
-            if not all(history_snapshot[i] for i in pair):
-                continue  # still warming up
+            missing_pair = [i for i in pair if not history_snapshot[i]]
+            if missing_pair:
+                capture_age_ms = (now - capture_started_at) * 1000.0
+                if all(
+                    capture_age_ms <= stale_after_ms[i]
+                    for i in missing_pair
+                ):
+                    continue  # still warming up
             reference_ts = self._reference_ts(
                 history_snapshot, ref, pair,
                 tolerance_ms=cfg.sync.tolerance_ms,
@@ -512,7 +522,7 @@ class Pipeline:
                 )
                 if (now - ts) * 1000.0 <= budget:
                     fresh[i] = ts
-        voting = fresh or usable
+        voting = usable if stale_after_ms is None else fresh
         candidates = list(voting.values())
         consensus = (
             sorted(candidates)[len(candidates) // 2]
