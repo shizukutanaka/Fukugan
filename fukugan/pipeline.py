@@ -305,7 +305,10 @@ class Pipeline:
             history_snapshot = [list(h) for h in histories]
             if not all(history_snapshot[i] for i in pair):
                 continue  # still warming up
-            reference_ts = self._reference_ts(history_snapshot, ref, pair)
+            reference_ts = self._reference_ts(
+                history_snapshot, ref, pair,
+                tolerance_ms=cfg.sync.tolerance_ms,
+            )
             result = syncer.synchronize(history_snapshot, reference_ts)
             # A missing non-pair input must not stall the stream: the
             # composer decides whether both eyes can be filled (with the
@@ -358,13 +361,19 @@ class Pipeline:
                 return
 
     @staticmethod
-    def _reference_ts(histories, ref: int, pair: tuple[int, int]) -> float:
-        """Sync reference: the center camera's newest frame when it is not
-        part of the pair, else the newest frame across the pair."""
+    def _reference_ts(
+        histories, ref: int, pair: tuple[int, int], *, tolerance_ms: float
+    ) -> float:
+        """Sync reference: the center camera's newest frame when it agrees
+        with the stereo pair, else the consensus time across them."""
+        indices = list(dict.fromkeys((*pair, ref)))
+        candidates = [histories[i][-1][0] for i in indices if histories[i]]
+        consensus = sorted(candidates)[len(candidates) // 2]
         if ref not in pair and histories[ref]:
-            return histories[ref][-1][0]
-        candidates = [histories[i][-1][0] for i in pair if histories[i]]
-        return max(candidates)
+            center_ts = histories[ref][-1][0]
+            if abs(center_ts - consensus) * 1000.0 <= tolerance_ms:
+                return center_ts
+        return consensus
 
     # -- introspection ------------------------------------------------------
 
