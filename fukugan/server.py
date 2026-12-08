@@ -284,15 +284,12 @@ class _Handler(BaseHTTPRequestHandler):
         path = urlparse(self.path).path
         pipeline = self.app.pipeline
         if path == "/api/start":
-            ok, message = pipeline.start()
-            if ok:
-                self.app.start_loop()
+            ok, message = self.app.start_pipeline()
             self._json(200 if ok else 409,
                        {"ok": ok, "message": message,
                         "status": pipeline.status()})
         elif path == "/api/stop":
-            pipeline.stop()
-            self.app.stop_loop()
+            self.app.stop_pipeline()
             self._json(200, {"ok": True, "status": pipeline.status()})
         elif path == "/api/alignment":
             body = self._read_json_body()
@@ -328,6 +325,19 @@ class AppServer:
                                           _Handler)
         self._httpd.app = self  # type: ignore[attr-defined]
         self._loop_thread: threading.Thread | None = None
+        self._lifecycle_lock = threading.Lock()
+
+    def start_pipeline(self) -> tuple[bool, str]:
+        with self._lifecycle_lock:
+            ok, message = self.pipeline.start()
+            if ok:
+                self.start_loop()
+            return ok, message
+
+    def stop_pipeline(self) -> None:
+        with self._lifecycle_lock:
+            self.pipeline.stop()
+            self.stop_loop()
 
     @property
     def address(self) -> tuple[str, int]:
