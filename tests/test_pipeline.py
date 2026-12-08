@@ -251,3 +251,101 @@ def test_restart_does_not_mix_frames_from_blocked_previous_source(monkeypatch):
         pipeline.stop()
         if loop is not None:
             loop.join(timeout=1)
+
+
+class SwitchableSource:
+    def __init__(self, value: int):
+        self.value = value
+        self.live = True
+
+    def open(self):
+        pass
+
+    def read(self):
+        time.sleep(0.001)
+        if not self.live:
+            return None
+        frame = np.full((8, 8, 3), self.value, dtype=np.uint8)
+        return time.monotonic(), frame
+
+    def close(self):
+        pass
+
+
+def test_reconnected_input_returns_fresh_frames_and_clears_degraded_state(monkeypatch):
+    cfg = Config.default_virtual()
+    for camera in cfg.cameras:
+        camera.width = 8
+        camera.height = 8
+    cfg.output.width = 16
+    cfg.output.height = 8
+    cfg.output.fps = 50
+    cfg.sync.tolerance_ms = 40
+    cfg.sync.max_hold_frames = 2
+
+    sources = [SwitchableSource(10), SwitchableSource(20)]
+    created = []
+
+    def fake_make_source(cam_cfg, *, virtual_parallax=24):
+        source = sources[len(created)]
+        created.append(source)
+        return source
+
+    def fake_start_ffmpeg(self):
+        self._proc = FakeProcess()
+
+    monkeypatch.setattr(pipeline_mod, "make_source", fake_make_source)
+    monkeypatch.setattr(
+        pipeline_mod, "select_encoder",
+        lambda preference, preset: EncoderChoice("libx264", False, "test"),
+    )
+    monkeypatch.setattr(Pipeline, "_start_ffmpeg", fake_start_ffmpeg)
+
+    pipeline = Pipeline(cfg)
+    loop = None
+    try:
+        ok, message = pipeline.start()
+        assert ok, message
+        loop = threading.Thread(target=pipeline.run_forever, daemon=True)
+        loop.start()
+
+        def right_value():
+            frame = pipeline._latest_preview
+            return None if frame is None else int(frame[0, 12, 0])
+
+        deadline = time.monotonic() + 1
+        while (
+            (right_value() != 20 or pipeline.state != "running")
+            and time.monotonic() < deadline
+        ):
+            time.sleep(0.005)
+        assert right_value() == 20
+        assert pipeline.state == "running"
+
+        sources[1].live = False
+        deadline = time.monotonic() + 1
+        while (
+            not any("marked stopped" in r for r in pipeline.reasons)
+            and time.monotonic() < deadline
+        ):
+            time.sleep(0.005)
+        assert pipeline.state == "degraded"
+        assert any("marked stopped" in r for r in pipeline.reasons)
+        assert right_value() == 20
+
+        sources[1].value = 99
+        sources[1].live = True
+        deadline = time.monotonic() + 1
+        while right_value() != 99 and time.monotonic() < deadline:
+            time.sleep(0.005)
+        assert right_value() == 99
+
+        deadline = time.monotonic() + 1
+        while pipeline.state != "running" and time.monotonic() < deadline:
+            time.sleep(0.005)
+        assert pipeline.state == "running"
+        assert not any("marked stopped" in r for r in pipeline.reasons)
+    finally:
+        pipeline.stop()
+        if loop is not None:
+            loop.join(timeout=1)
