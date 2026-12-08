@@ -173,3 +173,58 @@ def test_stalled_rtsp_push_does_not_stop_hls_or_input_writes(tmp_path):
         listener.close()
         accept_thread.join(timeout=1)
         feed_thread.join(timeout=1)
+
+
+def test_hls_output_duration_reflects_wallclock_input_gap(tmp_path):
+    cfg = Config.default_virtual()
+    cfg.output.width = 128
+    cfg.output.height = 64
+    cfg.output.fps = 10
+    cfg.output.bitrate_kbps = 200
+    cfg.stream.hls_dir = str(tmp_path)
+    cfg.stream.hls_segment_seconds = 1
+    cfg.stream.hls_window = 10
+    proc = subprocess.Popen(
+        build_command(cfg, X264),
+        stdin=subprocess.PIPE,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.PIPE,
+    )
+    frame = np.zeros(
+        (cfg.output.height, cfg.output.width, 3), dtype=np.uint8
+    ).tobytes()
+    fps = cfg.output.fps
+    schedule = [i / fps for i in range(fps)]
+    schedule += [1.8 + i / fps for i in range(fps)]
+    write_times = []
+    try:
+        time.sleep(0.3)
+        start = time.monotonic()
+        for target in schedule:
+            delay = start + target - time.monotonic()
+            if delay > 0:
+                time.sleep(delay)
+            assert proc.stdin is not None
+            proc.stdin.write(frame)
+            proc.stdin.flush()
+            write_times.append(time.monotonic())
+        proc.stdin.close()
+        assert proc.stderr is not None
+        stderr = proc.stderr.read().decode(errors="replace")
+        rc = proc.wait(timeout=10)
+        assert rc == 0, stderr
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+            proc.wait(timeout=2)
+
+    playlist = (tmp_path / "index.m3u8").read_text(encoding="utf-8")
+    hls_duration = sum(
+        float(line.split(":", 1)[1].split(",", 1)[0])
+        for line in playlist.splitlines()
+        if line.startswith("#EXTINF:")
+    )
+    input_span = write_times[-1] - write_times[0]
+    frame_count_duration = len(write_times) / fps
+    assert input_span > frame_count_duration + 0.5
+    assert hls_duration >= input_span - 0.3
