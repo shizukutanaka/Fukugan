@@ -299,13 +299,16 @@ class _Handler(BaseHTTPRequestHandler):
             if body is None:
                 return
             align = pipeline.cfg.alignment
+            updates = {}
             for key in ("left_x", "left_y", "right_x", "right_y"):
                 if key in body:
                     try:
-                        setattr(align, key, int(body[key]))
+                        updates[key] = int(body[key])
                     except (TypeError, ValueError):
                         self._json(400, {"error": f"{key} must be an integer"})
                         return
+            for key, value in updates.items():
+                setattr(align, key, value)
             self._json(200, {
                 "ok": True,
                 "message": "alignment updated; restart the stream to apply",
