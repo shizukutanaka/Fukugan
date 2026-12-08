@@ -41,7 +41,7 @@ def closest_index(timestamps: list[float], target: float) -> int:
     best_diff = abs(timestamps[0] - target)
     for i in range(1, len(timestamps)):
         diff = abs(timestamps[i] - target)
-        if diff < best_diff:
+        if diff <= best_diff:
             best, best_diff = i, diff
     return best
 

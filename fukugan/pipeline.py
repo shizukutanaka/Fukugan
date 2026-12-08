@@ -269,6 +269,8 @@ class Pipeline:
             if stop.is_set():
                 break
             ts, frame = item
+            if history and ts < history[-1][0]:
+                continue
             history.append((ts, frame))
 
     # -- main loop ----------------------------------------------------------

@@ -558,3 +558,30 @@ def test_reference_timestamp_rejects_future_pair_timestamp_in_two_camera_setup()
         "input 1" in reason and "marked stopped" in reason
         for reason in result.reasons
     )
+
+
+class BackwardTimestampSource:
+    def __init__(self, stop: threading.Event):
+        self.stop = stop
+        self.items = [
+            (2.0, np.full((8, 8, 3), 20, dtype=np.uint8)),
+            (1.0, np.full((8, 8, 3), 21, dtype=np.uint8)),
+        ]
+
+    def read(self):
+        if self.items:
+            return self.items.pop(0)
+        self.stop.set()
+        return None
+
+
+def test_reader_drops_frames_whose_timestamps_move_backwards():
+    stop = threading.Event()
+    history = deque(maxlen=8)
+    source = BackwardTimestampSource(stop)
+
+    Pipeline(Config.default_virtual())._reader(source, history, stop)
+
+    assert len(history) == 1
+    assert history[0][0] == 2.0
+    assert history[0][1][0, 0, 0] == 20
