@@ -118,3 +118,37 @@ def test_mismatched_input_size_reports_rectification_fallback():
         and "8x8" in reason
         for reason in reasons
     )
+
+
+def test_input_pixel_format_changes_are_normalized_to_bgr():
+    comp = StereoComposer(16, 8)
+    gray = np.full((8, 8), 70, dtype=np.uint8)
+    alpha = np.full((8, 8, 4), 90, dtype=np.uint8)
+
+    gray_out = comp.compose(gray, gray)
+    alpha_out = comp.compose(alpha, alpha)
+
+    assert gray_out.shape == (8, 16, 3)
+    assert gray_out.dtype == np.uint8
+    assert int(gray_out[0, 0, 0]) == 70
+    assert alpha_out.shape == (8, 16, 3)
+    assert alpha_out.dtype == np.uint8
+    assert int(alpha_out[0, 0, 0]) == 90
+
+
+def test_unsupported_input_format_is_reported_without_composing():
+    comp = StereoComposer(16, 8)
+    valid = np.full((8, 8, 3), 70, dtype=np.uint8)
+    unsupported = np.full((8, 8, 3), 70, dtype=np.uint16)
+
+    out, reasons = comp.compose_with_fallback(
+        [valid, unsupported], (0, 1), 0
+    )
+
+    assert out is None
+    assert any(
+        "right camera" in reason
+        and "uint8" in reason
+        and "uint16" in reason
+        for reason in reasons
+    )
