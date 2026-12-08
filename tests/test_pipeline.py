@@ -455,7 +455,7 @@ def test_reference_timestamp_does_not_follow_stopped_center_camera():
     ]
 
     reference = Pipeline._reference_ts(
-        histories, ref=1, pair=(0, 2), tolerance_ms=50
+        histories, ref=1, pair=(0, 2), tolerance_ms=50, now=3.0
     )
 
     assert reference == tick
@@ -480,7 +480,7 @@ def test_reference_timestamp_does_not_follow_skewed_center_camera():
     ]
 
     reference = Pipeline._reference_ts(
-        histories, ref=1, pair=(0, 2), tolerance_ms=50
+        histories, ref=1, pair=(0, 2), tolerance_ms=50, now=3.0
     )
 
     assert reference == t
@@ -505,7 +505,7 @@ def test_reference_timestamp_rejects_skewed_stereo_pair_camera():
     ]
 
     reference = Pipeline._reference_ts(
-        histories, ref=1, pair=(0, 2), tolerance_ms=50
+        histories, ref=1, pair=(0, 2), tolerance_ms=50, now=3.0
     )
 
     assert reference == t
@@ -531,7 +531,30 @@ def test_reference_timestamp_prefers_center_camera_within_tolerance():
     ]
 
     reference = Pipeline._reference_ts(
-        histories, ref=1, pair=(0, 2), tolerance_ms=50
+        histories, ref=1, pair=(0, 2), tolerance_ms=50, now=3.0
     )
 
     assert reference == center_ts
+
+
+def test_reference_timestamp_rejects_future_pair_timestamp_in_two_camera_setup():
+    t = 2.0
+    histories = [
+        [(t, sync_probe_frame(20))],
+        [(t + 10.0, sync_probe_frame(21))],
+    ]
+
+    reference = Pipeline._reference_ts(
+        histories, ref=1, pair=(0, 1), tolerance_ms=50, now=t
+    )
+
+    assert reference == t
+    result = FrameSynchronizer(
+        2, tolerance_ms=50, max_hold_frames=0
+    ).synchronize(histories, reference)
+    assert result.frames[0][0, 0, 0] == 20
+    assert result.dead[1] is True
+    assert any(
+        "input 1" in reason and "marked stopped" in reason
+        for reason in result.reasons
+    )
