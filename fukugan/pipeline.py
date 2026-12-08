@@ -296,6 +296,13 @@ class Pipeline:
             right_offset=(cfg.alignment.right_x, cfg.alignment.right_y),
             rectify_maps=getattr(self, "_rectify_maps", None),
         )
+        stale_after_ms = [
+            max(
+                cfg.sync.tolerance_ms,
+                cfg.sync.max_hold_frames * 1000.0 / max(1, camera.fps),
+            )
+            for camera in cfg.cameras
+        ]
         for i in range(len(cfg.cameras)):
             if not source_ok[i]:
                 continue  # failed sources stay silent; sync reports them
@@ -339,6 +346,7 @@ class Pipeline:
                 tolerance_ms=cfg.sync.tolerance_ms,
                 now=time.monotonic(),
                 minimum_ts=last_reference_ts,
+                stale_after_ms=stale_after_ms,
             )
             last_reference_ts = reference_ts
             result = syncer.synchronize(history_snapshot, reference_ts)
@@ -397,33 +405,49 @@ class Pipeline:
         histories, ref: int, pair: tuple[int, int], *,
         tolerance_ms: float, now: float,
         minimum_ts: float | None = None,
+        stale_after_ms: list[float] | None = None,
     ) -> float:
         """Sync reference: the center camera's newest frame when it agrees
         with the stereo pair, else the consensus time across them.
 
         Camera timestamps use the local monotonic clock, so a timestamp in
         the future is evidence of a broken input rather than a usable sync
-        reference. The selected reference itself also never moves backwards
-        within a run: switching away from the center camera must not make an
-        already-issued frame become the newest candidate again.
+        reference. Inputs whose newest frame is older than their staleness
+        budget do not vote in the consensus while any fresher input remains:
+        after a total input stall, their frozen timestamps must not outvote
+        the first camera that recovers. The selected reference itself also
+        never moves backwards within a run: switching away from the center
+        camera must not make an already-issued frame become the newest
+        candidate again.
         """
         indices = list(dict.fromkeys((*pair, ref)))
         usable: dict[int, float] = {}
+        fresh: dict[int, float] = {}
         for i in indices:
             if not histories[i]:
                 continue
             ts = histories[i][-1][0]
-            if math.isfinite(ts) and ts <= now:
-                usable[i] = ts
-        candidates = list(usable.values())
+            if not math.isfinite(ts) or ts > now:
+                continue
+            usable[i] = ts
+            if stale_after_ms is not None:
+                budget = (
+                    stale_after_ms[i]
+                    if i < len(stale_after_ms)
+                    else tolerance_ms
+                )
+                if (now - ts) * 1000.0 <= budget:
+                    fresh[i] = ts
+        voting = fresh or usable
+        candidates = list(voting.values())
         consensus = (
             sorted(candidates)[len(candidates) // 2]
             if candidates
             else now
         )
         reference = consensus
-        if ref not in pair and ref in usable:
-            center_ts = usable[ref]
+        if ref not in pair and ref in voting:
+            center_ts = voting[ref]
             if abs(center_ts - consensus) * 1000.0 <= tolerance_ms:
                 reference = center_ts
         if minimum_ts is not None and math.isfinite(minimum_ts):
