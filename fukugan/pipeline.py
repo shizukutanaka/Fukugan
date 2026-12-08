@@ -26,6 +26,51 @@ from .sync import FrameSynchronizer
 HISTORY_LEN = 8
 
 
+class HlsOutputMonitor:
+    """Detect an FFmpeg process that consumes frames without producing HLS."""
+
+    def __init__(self, hls_dir: str, fps: int, segment_seconds: int):
+        self.playlist_path = os.path.join(hls_dir, "index.m3u8")
+        self.frames_needed = max(1, int((2 * segment_seconds + 1) * fps))
+        self._signature = self._read_signature()
+        self._updated = False
+        self._frames_at_update = 0
+
+    def _read_signature(self) -> tuple[int, int, int] | None:
+        try:
+            stat = os.stat(self.playlist_path)
+        except OSError:
+            return None
+        return (stat.st_ino, stat.st_mtime_ns, stat.st_size)
+
+    def check(self, frames_written: int) -> str | None:
+        signature = self._read_signature()
+        valid = signature is not None and signature[2] > 0
+        if valid and signature != self._signature:
+            self._signature = signature
+            self._updated = True
+            self._frames_at_update = frames_written
+        if frames_written < self.frames_needed:
+            return None
+        if not valid:
+            return (
+                f"HLS output is not being written: {self.playlist_path} "
+                "is missing or empty; check free space and permissions"
+            )
+        if not self._updated:
+            return (
+                f"HLS output is not being written: {self.playlist_path} "
+                "has not been updated since the encoder started; "
+                "check free space and permissions"
+            )
+        if frames_written - self._frames_at_update >= self.frames_needed:
+            return (
+                f"HLS output stopped updating: {self.playlist_path}; "
+                "check free space and permissions"
+            )
+        return None
+
+
 class Pipeline:
     def __init__(self, cfg: Config):
         self.cfg = cfg
@@ -43,6 +88,8 @@ class Pipeline:
         self._sources: list = []
         self._histories: list[deque] = []
         self._proc: subprocess.Popen | None = None
+        self._hls_monitor: HlsOutputMonitor | None = None
+        self._frames_written_at_encoder_start = 0
         self._latest_preview: np.ndarray | None = None
         self._calibration_warnings: list[str] = []
         self._started_at: float | None = None
@@ -174,10 +221,29 @@ class Pipeline:
         os.makedirs(self.cfg.stream.hls_dir, exist_ok=True)
         assert self.encoder_choice is not None
         cmd = build_command(self.cfg, self.encoder_choice)
+        self._hls_monitor = HlsOutputMonitor(
+            self.cfg.stream.hls_dir,
+            self.cfg.output.fps,
+            self.cfg.stream.hls_segment_seconds,
+        )
+        self._frames_written_at_encoder_start = self.stats["frames_written"]
         self._proc = subprocess.Popen(
             cmd, stdin=subprocess.PIPE,
             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
         )
+
+    def _terminate_encoder(self) -> None:
+        proc = self._proc
+        if proc is None:
+            return
+        if proc.poll() is None:
+            proc.terminate()
+            try:
+                proc.wait(timeout=2)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                proc.wait(timeout=2)
+        self._proc = None
 
     # -- capture threads ----------------------------------------------------
 
@@ -259,6 +325,16 @@ class Pipeline:
                     self.stats["frames_written"] += 1
                 except (BrokenPipeError, OSError) as exc:
                     self._fail(f"encoder pipe broke: {exc}")
+                    return
+            if self._hls_monitor is not None:
+                frames_written = (
+                    self.stats["frames_written"]
+                    - self._frames_written_at_encoder_start
+                )
+                output_problem = self._hls_monitor.check(frames_written)
+                if output_problem is not None:
+                    self._terminate_encoder()
+                    self._fail(output_problem)
                     return
             if self._proc is not None and self._proc.poll() is not None:
                 self._fail(
