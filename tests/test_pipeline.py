@@ -1,9 +1,11 @@
 import os
+import threading
 import time
 from collections import deque
 
 import numpy as np
 
+import fukugan.pipeline as pipeline_mod
 from fukugan.config import Config
 from fukugan.encoder import EncoderChoice
 from fukugan.pipeline import HlsOutputMonitor, Pipeline
@@ -75,6 +77,9 @@ class FakeStdin:
     def write(self, data: bytes) -> int:
         return len(data)
 
+    def close(self) -> None:
+        pass
+
 
 class FakeProcess:
     def __init__(self):
@@ -125,3 +130,124 @@ def test_pipeline_reports_output_failure_and_terminates_encoder(tmp_path):
     assert pipeline.reasons == ["simulated output failure"]
     assert process.terminated is True
     assert process.killed is False
+
+
+class ControlledSource:
+    def __init__(
+        self, generation: int, index: int, entered, release, release_new
+    ):
+        self.generation = generation
+        self.index = index
+        self.entered = entered
+        self.release = release
+        self.release_new = release_new
+        self.value = 30 if generation == 0 else 130 + index
+        self.blocks = generation == 0 and index == 0
+
+    def open(self):
+        pass
+
+    def read(self):
+        if self.blocks:
+            self.entered.set()
+            self.release.wait()
+            frame = np.full((8, 8, 3), self.value, dtype=np.uint8)
+            return time.monotonic(), frame
+        if self.generation == 1:
+            self.release_new.wait()
+            frame = np.full((8, 8, 3), self.value, dtype=np.uint8)
+            return time.monotonic(), frame
+        time.sleep(0.001)
+        return None
+
+    def close(self):
+        pass
+
+
+def test_restart_does_not_mix_frames_from_blocked_previous_source(monkeypatch):
+    cfg = Config.default_virtual()
+    for camera in cfg.cameras:
+        camera.width = 8
+        camera.height = 8
+    cfg.output.width = 16
+    cfg.output.height = 8
+
+    created = []
+    entered_old_read = threading.Event()
+    release_old_read = threading.Event()
+    release_new_reads = threading.Event()
+
+    def fake_make_source(cam_cfg, *, virtual_parallax=24):
+        generation = len(created) // 2
+        index = len(created) % 2
+        source = ControlledSource(
+            generation, index, entered_old_read, release_old_read,
+            release_new_reads
+        )
+        created.append(source)
+        return source
+
+    def fake_start_ffmpeg(self):
+        self._proc = FakeProcess()
+
+    monkeypatch.setattr(pipeline_mod, "make_source", fake_make_source)
+    monkeypatch.setattr(
+        pipeline_mod, "select_encoder",
+        lambda preference, preset: EncoderChoice("libx264", False, "test"),
+    )
+    monkeypatch.setattr(Pipeline, "_start_ffmpeg", fake_start_ffmpeg)
+
+    pipeline = Pipeline(cfg)
+    loop = None
+    try:
+        ok, message = pipeline.start()
+        assert ok, message
+        loop = threading.Thread(target=pipeline.run_forever, daemon=True)
+        loop.start()
+        assert entered_old_read.wait(timeout=1)
+        deadline = time.monotonic() + 1
+        while not pipeline._threads and time.monotonic() < deadline:
+            time.sleep(0.001)
+        assert pipeline._threads
+        pipeline.stop()
+        loop.join(timeout=1)
+
+        cfg.cameras[0].label = "Switched L"
+        cfg.cameras[1].label = "Switched R"
+        ok, message = pipeline.start()
+        assert ok, message
+        loop = threading.Thread(target=pipeline.run_forever, daemon=True)
+        loop.start()
+
+        release_old_read.set()
+        deadline = time.monotonic() + 0.2
+        while time.monotonic() < deadline:
+            values = [
+                int(frame[0, 0, 0])
+                for history in pipeline._histories
+                for _, frame in history
+            ]
+            if 30 in values:
+                break
+            time.sleep(0.005)
+        assert 30 not in values
+
+        release_new_reads.set()
+        deadline = time.monotonic() + 2
+        while time.monotonic() < deadline:
+            values = [
+                int(frame[0, 0, 0])
+                for history in pipeline._histories
+                for _, frame in history
+            ]
+            if 130 in values and 131 in values:
+                break
+            time.sleep(0.005)
+        else:
+            raise AssertionError("switched sources did not produce frames")
+    finally:
+        release_old_read.set()
+        release_new_reads.set()
+        pipeline.stop()
+        if loop is not None:
+            loop.join(timeout=1)

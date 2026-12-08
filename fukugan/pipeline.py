@@ -117,7 +117,7 @@ class Pipeline:
         except (SourceError, OSError, RuntimeError) as exc:
             self._fail(str(exc))
             return False, str(exc)
-        self._stop.clear()
+        self._stop = threading.Event()
         self._started_at = time.monotonic()
         with self._lock:
             self.state = "running"
@@ -125,7 +125,8 @@ class Pipeline:
         return True, "started"
 
     def stop(self) -> None:
-        self._stop.set()
+        stop = self._stop
+        stop.set()
         for thread in self._threads:
             thread.join(timeout=2.0)
         self._threads = []
@@ -247,15 +248,16 @@ class Pipeline:
 
     # -- capture threads ----------------------------------------------------
 
-    def _reader(self, index: int) -> None:
-        src = self._sources[index]
-        while not self._stop.is_set():
+    def _reader(self, src, history: deque, stop: threading.Event) -> None:
+        while not stop.is_set():
             item = src.read()
             if item is None:
                 time.sleep(0.002)
                 continue
+            if stop.is_set():
+                break
             ts, frame = item
-            self._histories[index].append((ts, frame))
+            history.append((ts, frame))
 
     # -- main loop ----------------------------------------------------------
 
@@ -265,6 +267,10 @@ class Pipeline:
         cfg = self.cfg
         pair = cfg.select_pair()
         ref = cfg.reference_index()
+        stop = self._stop
+        sources = list(self._sources)
+        source_ok = list(self._source_ok)
+        histories = list(self._histories)
         syncer = FrameSynchronizer(
             len(cfg.cameras),
             tolerance_ms=cfg.sync.tolerance_ms,
@@ -277,26 +283,30 @@ class Pipeline:
             rectify_maps=getattr(self, "_rectify_maps", None),
         )
         for i in range(len(cfg.cameras)):
-            if not self._source_ok[i]:
+            if not source_ok[i]:
                 continue  # failed sources stay silent; sync reports them
-            thread = threading.Thread(target=self._reader, args=(i,),
-                                      daemon=True, name=f"reader-{i}")
+            thread = threading.Thread(
+                target=self._reader,
+                args=(sources[i], histories[i], stop),
+                daemon=True,
+                name=f"reader-{i}",
+            )
             thread.start()
             self._threads.append(thread)
 
         period = 1.0 / cfg.output.fps
         next_tick = time.monotonic()
-        while not self._stop.is_set():
+        while not stop.is_set():
             now = time.monotonic()
             if now < next_tick:
                 time.sleep(min(next_tick - now, 0.005))
                 continue
             next_tick = max(next_tick + period, now)
-            histories = [list(h) for h in self._histories]
-            if not all(histories[i] for i in pair):
+            history_snapshot = [list(h) for h in histories]
+            if not all(history_snapshot[i] for i in pair):
                 continue  # still warming up
-            reference_ts = self._reference_ts(histories, ref, pair)
-            result = syncer.synchronize(histories, reference_ts)
+            reference_ts = self._reference_ts(history_snapshot, ref, pair)
+            result = syncer.synchronize(history_snapshot, reference_ts)
             # A missing non-pair input must not stall the stream: the
             # composer decides whether both eyes can be filled (with the
             # center camera as fallback) and reports why when it cannot.
