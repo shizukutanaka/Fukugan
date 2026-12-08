@@ -283,6 +283,110 @@ def test_restart_does_not_mix_frames_from_blocked_previous_source(monkeypatch):
             loop.join(timeout=1)
 
 
+def test_restart_does_not_write_pre_stop_frame_to_new_encoder(monkeypatch):
+    cfg = Config.default_virtual()
+    for camera in cfg.cameras:
+        camera.width = 8
+        camera.height = 8
+        camera.fps = 100
+    cfg.output.width = 16
+    cfg.output.height = 8
+    cfg.output.fps = 100
+
+    class RecordingStdin:
+        def __init__(self):
+            self.writes = []
+
+        def write(self, data: bytes) -> int:
+            self.writes.append(bytes(data))
+            return len(data)
+
+        def close(self) -> None:
+            pass
+
+    class RecordingProcess(FakeProcess):
+        def __init__(self):
+            self.stdin = RecordingStdin()
+
+    class ImmediateSource:
+        def __init__(self, generation: int, index: int):
+            value = (30 + index) if generation == 0 else (130 + index)
+            self.frame = np.full((8, 8, 3), value, dtype=np.uint8)
+            self.closed = False
+
+        def open(self):
+            pass
+
+        def read(self):
+            if self.closed:
+                return None
+            return time.monotonic(), self.frame
+
+        def close(self):
+            self.closed = True
+
+    created = []
+    processes = []
+
+    def fake_make_source(cam_cfg, *, virtual_parallax=24):
+        source = ImmediateSource(len(created) // 2, len(created) % 2)
+        created.append(source)
+        return source
+
+    def fake_start_ffmpeg(self):
+        process = RecordingProcess()
+        processes.append(process)
+        self._proc = process
+
+    compose_entered = threading.Event()
+    allow_compose = threading.Event()
+    real_composer = pipeline_mod.StereoComposer
+
+    class BlockingComposer:
+        def __init__(self, *args, **kwargs):
+            self.real = real_composer(*args, **kwargs)
+            self.blocked = False
+
+        def compose_with_fallback(self, *args, **kwargs):
+            if not self.blocked:
+                self.blocked = True
+                compose_entered.set()
+                allow_compose.wait(timeout=2)
+            return self.real.compose_with_fallback(*args, **kwargs)
+
+    monkeypatch.setattr(pipeline_mod, "make_source", fake_make_source)
+    monkeypatch.setattr(
+        pipeline_mod, "select_encoder",
+        lambda preference, preset: EncoderChoice("libx264", False, "test"),
+    )
+    monkeypatch.setattr(Pipeline, "_start_ffmpeg", fake_start_ffmpeg)
+    monkeypatch.setattr(pipeline_mod, "StereoComposer", BlockingComposer)
+
+    pipeline = Pipeline(cfg)
+    loop = None
+    try:
+        ok, message = pipeline.start()
+        assert ok, message
+        loop = threading.Thread(target=pipeline.run_forever, daemon=True)
+        loop.start()
+        assert compose_entered.wait(timeout=1)
+
+        pipeline.stop()
+        ok, message = pipeline.start()
+        assert ok, message
+
+        allow_compose.set()
+        loop.join(timeout=1)
+        assert not loop.is_alive()
+        assert len(processes) == 2
+        assert processes[1].stdin.writes == []
+    finally:
+        allow_compose.set()
+        pipeline.stop()
+        if loop is not None:
+            loop.join(timeout=1)
+
+
 class SwitchableSource:
     def __init__(self, value: int):
         self.value = value

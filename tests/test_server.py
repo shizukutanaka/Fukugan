@@ -212,6 +212,49 @@ def test_rejected_alignment_write_does_not_partially_apply(running_app):
     assert (align.left_x, align.left_y, align.right_x, align.right_y) == (1, 2, 3, 4)
 
 
+def test_stop_and_start_posts_are_serialized(running_app, monkeypatch):
+    stop_loop_entered = threading.Event()
+    release_stop_loop = threading.Event()
+    start_entered = threading.Event()
+    results = []
+
+    monkeypatch.setattr(running_app.pipeline, "stop", lambda: None)
+
+    def fake_start():
+        start_entered.set()
+        return True, "started"
+
+    def blocking_stop_loop():
+        stop_loop_entered.set()
+        release_stop_loop.wait(timeout=2)
+
+    monkeypatch.setattr(running_app.pipeline, "start", fake_start)
+    monkeypatch.setattr(running_app, "start_loop", lambda: None)
+    monkeypatch.setattr(running_app, "stop_loop", blocking_stop_loop)
+
+    def post(path):
+        status, _ = request(running_app, "POST", path)
+        results.append((path, status))
+
+    stop_thread = threading.Thread(target=post, args=("/api/stop",))
+    start_thread = threading.Thread(target=post, args=("/api/start",))
+    stop_thread.start()
+    try:
+        assert stop_loop_entered.wait(timeout=1)
+        start_thread.start()
+        start_thread.join(timeout=0.2)
+        assert not start_entered.is_set()
+    finally:
+        release_stop_loop.set()
+    stop_thread.join(timeout=2)
+    start_thread.join(timeout=2)
+
+    assert not stop_thread.is_alive()
+    assert not start_thread.is_alive()
+    assert start_entered.is_set()
+    assert sorted(results) == [("/api/start", 200), ("/api/stop", 200)]
+
+
 def test_concurrent_alignment_writes_do_not_interleave(running_app):
     first_left_x_written = threading.Event()
     release_first = threading.Event()

@@ -360,6 +360,9 @@ class Pipeline:
         dedicated thread after start()."""
         cfg = self.cfg
         stop = self._stop
+        encoder = self._proc
+        hls_monitor = self._hls_monitor
+        frames_written_at_encoder_start = self._frames_written_at_encoder_start
 
         def start_capture():
             started_at = time.monotonic()
@@ -476,6 +479,8 @@ class Pipeline:
             frame, notes = composer.compose_with_fallback(
                 frames_for_composition, pair, ref
             )
+            if stop.is_set():
+                break
             sync_notes = bool(result.reasons or notes)
             if sync_notes or self.state == "degraded":
                 if sync_notes:
@@ -496,27 +501,29 @@ class Pipeline:
                 continue
             self.stats["frames_composed"] += 1
             self._latest_preview = frame
-            if self._proc is not None and self._proc.stdin is not None:
+            if encoder is not None and encoder.stdin is not None:
                 try:
-                    self._proc.stdin.write(frame.tobytes())
+                    encoder.stdin.write(frame.tobytes())
                     self.stats["frames_written"] += 1
-                except (BrokenPipeError, OSError) as exc:
+                except (BrokenPipeError, OSError, ValueError) as exc:
+                    if stop.is_set():
+                        return
                     self._fail(f"encoder pipe broke: {exc}")
                     return
-            if self._hls_monitor is not None:
+            if hls_monitor is not None:
                 frames_written = (
                     self.stats["frames_written"]
-                    - self._frames_written_at_encoder_start
+                    - frames_written_at_encoder_start
                 )
-                output_problem = self._hls_monitor.check(frames_written)
+                output_problem = hls_monitor.check(frames_written)
                 if output_problem is not None:
                     self._terminate_encoder()
                     self._fail(output_problem)
                     return
-            if self._proc is not None and self._proc.poll() is not None:
+            if encoder is not None and encoder.poll() is not None:
                 self._fail(
                     f"ffmpeg exited unexpectedly with code "
-                    f"{self._proc.returncode}"
+                    f"{encoder.returncode}"
                 )
                 return
 
