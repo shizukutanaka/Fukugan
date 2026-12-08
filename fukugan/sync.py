@@ -80,11 +80,13 @@ class FrameSynchronizer:
         self._last_frames: list[np.ndarray | None] = [None] * n_inputs
         self._hold_counts: list[int] = [0] * n_inputs
         self._dead: list[bool] = [False] * n_inputs
+        self._dead_reasons: list[str | None] = [None] * n_inputs
         self.stats = {"sets": 0, "held_frames": 0, "dead_inputs": 0}
 
     def reset_input(self, index: int) -> None:
         """Revive an input (e.g. after its camera recovered)."""
         self._dead[index] = False
+        self._dead_reasons[index] = None
         self._hold_counts[index] = 0
 
     def synchronize(
@@ -108,6 +110,8 @@ class FrameSynchronizer:
             if self._dead[i]:
                 frames.append(self._last_frames[i])
                 held.append(self._last_frames[i] is not None)
+                if self._dead_reasons[i] is not None:
+                    reasons.append(self._dead_reasons[i])
                 continue
             if frame is not None and abs(off) <= self.tolerance_ms:
                 frames.append(frame)
@@ -123,16 +127,18 @@ class FrameSynchronizer:
                     frames.append(self._last_frames[i])
                     held.append(self._last_frames[i] is not None)
                     if frame is None:
-                        reasons.append(
+                        reason = (
                             f"input {i}: no frames arriving; "
                             f"marked stopped after {self.max_hold_frames} holds"
                         )
                     else:
-                        reasons.append(
+                        reason = (
                             f"input {i}: sync offset {off:.0f} ms stayed "
                             f"outside the {self.tolerance_ms:.0f} ms tolerance; "
                             "marked stopped"
                         )
+                    self._dead_reasons[i] = reason
+                    reasons.append(reason)
                 else:
                     frames.append(self._last_frames[i])
                     held.append(self._last_frames[i] is not None)
