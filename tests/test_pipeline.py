@@ -101,6 +101,35 @@ class FakeProcess:
         self.killed = True
 
 
+def test_start_ffmpeg_clears_stale_hls_output(monkeypatch, tmp_path):
+    stale_playlist = tmp_path / "index.m3u8"
+    stale_playlist.write_text("#EXTM3U\nseg00000.ts\n", encoding="utf-8")
+    (tmp_path / "seg00000.ts").write_bytes(b"old segment")
+    (tmp_path / "seg00001.ts").write_bytes(b"old segment")
+    unrelated = tmp_path / "segment-notes.ts"
+    unrelated.write_bytes(b"not encoder output")
+
+    cfg = Config.default_virtual()
+    cfg.stream.hls_dir = str(tmp_path)
+    pipeline = Pipeline(cfg)
+    pipeline.encoder_choice = EncoderChoice("libx264", False, "test")
+    popen_calls = []
+
+    def fake_popen(*args, **kwargs):
+        popen_calls.append((args, kwargs))
+        return FakeProcess()
+
+    monkeypatch.setattr(pipeline_mod.subprocess, "Popen", fake_popen)
+
+    pipeline._start_ffmpeg()
+
+    assert popen_calls
+    assert not stale_playlist.exists()
+    assert not (tmp_path / "seg00000.ts").exists()
+    assert not (tmp_path / "seg00001.ts").exists()
+    assert unrelated.read_bytes() == b"not encoder output"
+
+
 class FailingMonitor:
     def check(self, frames_written: int) -> str:
         return "simulated output failure"

@@ -26,6 +26,11 @@ from .sync import FrameSynchronizer
 HISTORY_LEN = 8
 
 
+def _is_hls_segment_name(name: str) -> bool:
+    stem = name[:-3] if name.endswith(".ts") else ""
+    return stem.startswith("seg") and stem[3:].isdigit()
+
+
 class HlsOutputMonitor:
     """Detect an FFmpeg process that consumes frames without producing HLS."""
 
@@ -218,8 +223,14 @@ class Pipeline:
                 "running without rectification"
             )
 
+    def _clear_hls_output(self) -> None:
+        for name in os.listdir(self.cfg.stream.hls_dir):
+            if name == "index.m3u8" or _is_hls_segment_name(name):
+                os.unlink(os.path.join(self.cfg.stream.hls_dir, name))
+
     def _start_ffmpeg(self) -> None:
         os.makedirs(self.cfg.stream.hls_dir, exist_ok=True)
+        self._clear_hls_output()
         assert self.encoder_choice is not None
         cmd = build_command(self.cfg, self.encoder_choice)
         self._hls_monitor = HlsOutputMonitor(
