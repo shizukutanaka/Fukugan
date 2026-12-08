@@ -537,6 +537,109 @@ def test_reference_timestamp_prefers_center_camera_within_tolerance():
     assert reference == center_ts
 
 
+def test_run_loop_feeds_previous_reference_back_as_monotonic_floor(monkeypatch):
+    cfg = Config.default_virtual()
+    for camera in cfg.cameras:
+        camera.width = 8
+        camera.height = 8
+    cfg.output.width = 16
+    cfg.output.height = 8
+    cfg.sync.max_hold_frames = 10
+
+    pipeline = Pipeline(cfg)
+    now = time.monotonic()
+    frame = np.full((8, 8, 3), 20, dtype=np.uint8)
+    pipeline._histories = [
+        deque([(now, frame)], maxlen=8),
+        deque([(now, frame)], maxlen=8),
+    ]
+    pipeline._source_ok = [False, False]
+    pipeline.encoder_choice = EncoderChoice("libx264", False, "test")
+    pipeline.state = "running"
+
+    class StoppingStdin:
+        def __init__(self):
+            self.writes = 0
+
+        def write(self, data: bytes) -> int:
+            self.writes += 1
+            if self.writes == 2:
+                pipeline._stop.set()
+            return len(data)
+
+        def close(self) -> None:
+            pass
+
+    process = FakeProcess()
+    process.stdin = StoppingStdin()
+    pipeline._proc = process
+
+    minima = []
+
+    def fake_reference_ts(
+        histories, ref, pair, *, tolerance_ms, now, minimum_ts=None
+    ):
+        minima.append((minimum_ts, now))
+        return now if len(minima) == 1 else now - 1.0
+
+    monkeypatch.setattr(
+        Pipeline, "_reference_ts", staticmethod(fake_reference_ts)
+    )
+
+    pipeline.run_forever()
+
+    assert minima[0][0] is None
+    assert minima[1][0] == minima[0][1]
+    assert process.stdin.writes == 2
+
+
+def test_reference_timestamp_floor_prevents_frame_rewind_while_input_is_stalled():
+    stalled_left = [(0.970, sync_probe_frame(10))]
+    right_before_gap = [
+        (1.467, sync_probe_frame(20)),
+        (1.501, sync_probe_frame(21)),
+    ]
+    center_before = [
+        (1.494, sync_probe_frame(94)),
+        (1.527, sync_probe_frame(127)),
+    ]
+    center_after = center_before + [(1.560, sync_probe_frame(160))]
+
+    first = Pipeline._reference_ts(
+        [stalled_left, center_before, right_before_gap],
+        ref=1, pair=(0, 2), tolerance_ms=50, now=1.527,
+    )
+    assert first == 1.527
+    without_floor = Pipeline._reference_ts(
+        [stalled_left, center_after, right_before_gap],
+        ref=1, pair=(0, 2), tolerance_ms=50, now=1.560,
+    )
+    assert without_floor == 1.501
+    rewound = FrameSynchronizer(
+        3, tolerance_ms=50, max_hold_frames=2
+    ).synchronize(
+        [stalled_left, center_after, right_before_gap], without_floor
+    )
+    assert rewound.frames[1][0, 0, 0] == 94
+
+    clamped = Pipeline._reference_ts(
+        [stalled_left, center_after, right_before_gap],
+        ref=1, pair=(0, 2), tolerance_ms=50, now=1.560,
+        minimum_ts=first,
+    )
+    assert clamped == first
+
+    syncer = FrameSynchronizer(3, tolerance_ms=50, max_hold_frames=2)
+    before = syncer.synchronize(
+        [stalled_left, center_before, right_before_gap], first
+    )
+    after = syncer.synchronize(
+        [stalled_left, center_after, right_before_gap], clamped
+    )
+    assert before.frames[1][0, 0, 0] == 127
+    assert after.frames[1][0, 0, 0] == 127
+
+
 def test_reference_timestamp_rejects_future_pair_timestamp_in_two_camera_setup():
     t = 2.0
     histories = [

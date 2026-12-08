@@ -324,6 +324,7 @@ class Pipeline:
 
         period = 1.0 / cfg.output.fps
         next_tick = time.monotonic()
+        last_reference_ts: float | None = None
         while not stop.is_set():
             now = time.monotonic()
             if now < next_tick:
@@ -337,7 +338,9 @@ class Pipeline:
                 history_snapshot, ref, pair,
                 tolerance_ms=cfg.sync.tolerance_ms,
                 now=time.monotonic(),
+                minimum_ts=last_reference_ts,
             )
+            last_reference_ts = reference_ts
             result = syncer.synchronize(history_snapshot, reference_ts)
             # A missing non-pair input must not stall the stream: the
             # composer decides whether both eyes can be filled (with the
@@ -392,14 +395,17 @@ class Pipeline:
     @staticmethod
     def _reference_ts(
         histories, ref: int, pair: tuple[int, int], *,
-        tolerance_ms: float, now: float
+        tolerance_ms: float, now: float,
+        minimum_ts: float | None = None,
     ) -> float:
         """Sync reference: the center camera's newest frame when it agrees
         with the stereo pair, else the consensus time across them.
 
         Camera timestamps use the local monotonic clock, so a timestamp in
         the future is evidence of a broken input rather than a usable sync
-        reference.
+        reference. The selected reference itself also never moves backwards
+        within a run: switching away from the center camera must not make an
+        already-issued frame become the newest candidate again.
         """
         indices = list(dict.fromkeys((*pair, ref)))
         usable: dict[int, float] = {}
@@ -415,11 +421,14 @@ class Pipeline:
             if candidates
             else now
         )
+        reference = consensus
         if ref not in pair and ref in usable:
             center_ts = usable[ref]
             if abs(center_ts - consensus) * 1000.0 <= tolerance_ms:
-                return center_ts
-        return consensus
+                reference = center_ts
+        if minimum_ts is not None and math.isfinite(minimum_ts):
+            reference = max(reference, minimum_ts)
+        return reference
 
     # -- introspection ------------------------------------------------------
 
