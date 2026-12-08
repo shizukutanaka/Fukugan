@@ -298,7 +298,6 @@ class _Handler(BaseHTTPRequestHandler):
             body = self._read_json_body()
             if body is None:
                 return
-            align = pipeline.cfg.alignment
             updates = {}
             for key in ("left_x", "left_y", "right_x", "right_y"):
                 if key in body:
@@ -307,14 +306,13 @@ class _Handler(BaseHTTPRequestHandler):
                     except (TypeError, ValueError):
                         self._json(400, {"error": f"{key} must be an integer"})
                         return
-            for key, value in updates.items():
-                setattr(align, key, value)
+            left_x, left_y, right_x, right_y = pipeline.update_alignment(updates)
             self._json(200, {
                 "ok": True,
                 "message": "alignment updated; restart the stream to apply",
                 "alignment": {
-                    "left_x": align.left_x, "left_y": align.left_y,
-                    "right_x": align.right_x, "right_y": align.right_y,
+                    "left_x": left_x, "left_y": left_y,
+                    "right_x": right_x, "right_y": right_y,
                 },
             })
         else:

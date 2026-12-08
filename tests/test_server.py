@@ -5,7 +5,7 @@ import threading
 import pytest
 
 from fukugan import server
-from fukugan.config import Config
+from fukugan.config import AlignmentConfig, Config
 from fukugan.server import AppServer, headset_urls
 
 
@@ -210,3 +210,50 @@ def test_rejected_alignment_write_does_not_partially_apply(running_app):
     assert "right_y" in json.loads(body)["error"]
     align = running_app.pipeline.cfg.alignment
     assert (align.left_x, align.left_y, align.right_x, align.right_y) == (1, 2, 3, 4)
+
+
+def test_concurrent_alignment_writes_do_not_interleave(running_app):
+    first_left_x_written = threading.Event()
+    release_first = threading.Event()
+    second_write_finished = threading.Event()
+
+    class BlockingAlignment(AlignmentConfig):
+        def __setattr__(self, key, value):
+            super().__setattr__(key, value)
+            if key == "left_x" and value == 1:
+                first_left_x_written.set()
+                release_first.wait(timeout=2)
+            if key == "right_y" and value == -4:
+                second_write_finished.set()
+
+    running_app.pipeline.cfg.alignment = BlockingAlignment()
+    keys = ("left_x", "left_y", "right_x", "right_y")
+    first_values = (1, 2, 3, 4)
+    second_values = (-1, -2, -3, -4)
+    statuses = []
+
+    def post_values(values):
+        body = json.dumps(dict(zip(keys, values)))
+        status, _ = request(
+            running_app, "POST", "/api/alignment", body=body,
+        )
+        statuses.append(status)
+
+    first = threading.Thread(target=post_values, args=(first_values,))
+    second = threading.Thread(target=post_values, args=(second_values,))
+    first.start()
+    try:
+        assert first_left_x_written.wait(timeout=1)
+        second.start()
+        second_write_finished.wait(timeout=0.3)
+    finally:
+        release_first.set()
+    first.join(timeout=2)
+    second.join(timeout=2)
+
+    assert not first.is_alive()
+    assert not second.is_alive()
+    assert statuses == [200, 200]
+    align = running_app.pipeline.cfg.alignment
+    actual = (align.left_x, align.left_y, align.right_x, align.right_y)
+    assert actual in (first_values, second_values)
