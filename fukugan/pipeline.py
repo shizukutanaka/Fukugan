@@ -441,8 +441,23 @@ class Pipeline:
             # A missing non-pair input must not stall the stream: the
             # composer decides whether both eyes can be filled (with the
             # center camera as fallback) and reports why when it cannot.
+            fallback_available = (
+                ref < len(result.frames)
+                and not result.dead[ref]
+                and result.frames[ref] is not None
+            )
+            frames_for_composition = [
+                None
+                if (
+                    result.dead[i]
+                    and i != ref
+                    and fallback_available
+                )
+                else frame
+                for i, frame in enumerate(result.frames)
+            ]
             frame, notes = composer.compose_with_fallback(
-                result.frames, pair, ref
+                frames_for_composition, pair, ref
             )
             sync_notes = bool(result.reasons or notes)
             if sync_notes or self.state == "degraded":

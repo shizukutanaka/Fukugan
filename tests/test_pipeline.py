@@ -709,6 +709,46 @@ def wait_for_right_eye(pipeline, value: int, timeout: float = 1.0) -> bool:
     return False
 
 
+def test_stopped_pair_camera_falls_back_to_center_until_recovery(monkeypatch):
+    cfg, created = configured_pipeline(monkeypatch, ["A", "B", "C"])
+    pipeline = Pipeline(cfg)
+    loop = None
+    try:
+        ok, message = pipeline.start()
+        assert ok, message
+        loop = threading.Thread(target=pipeline.run_forever, daemon=True)
+        loop.start()
+        assert wait_for_right_eye(pipeline, 30)
+
+        created[2].live = False
+        deadline = time.monotonic() + 1
+        while (
+            not any("input 2" in r and "marked stopped" in r
+                    for r in pipeline.reasons)
+            and time.monotonic() < deadline
+        ):
+            time.sleep(0.005)
+        assert any("input 2" in r and "marked stopped" in r
+                   for r in pipeline.reasons)
+        assert wait_for_right_eye(pipeline, 20)
+        assert any("center camera 1 substituted" in r
+                   for r in pipeline.reasons)
+
+        created[2].value = 99
+        created[2].live = True
+        assert wait_for_right_eye(pipeline, 99)
+        deadline = time.monotonic() + 1
+        while pipeline.state != "running" and time.monotonic() < deadline:
+            time.sleep(0.005)
+        assert pipeline.state == "running"
+        assert not any("input 2" in reason for reason in pipeline.reasons)
+        assert not any("substituted" in reason for reason in pipeline.reasons)
+    finally:
+        pipeline.stop()
+        if loop is not None:
+            loop.join(timeout=1)
+
+
 def test_running_pipeline_follows_added_camera_in_outermost_pair(monkeypatch):
     cfg, created = configured_pipeline(monkeypatch, ["A", "B"])
     pipeline = Pipeline(cfg)
