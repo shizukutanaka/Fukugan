@@ -150,10 +150,14 @@ def build_command(cfg: Config, choice: EncoderChoice,
     pushes: list[tuple[str, list[tuple[str, str]], str]] = []
     if cfg.stream.rtsp_url:
         pushes.append(("rtsp", [("rtsp_transport", "tcp"),
-                                ("onfail", "ignore")],
+                                ("onfail", "ignore"),
+                                ("use_fifo", "1"),
+                                ("fifo_options", "drop_pkts_on_overflow=1")],
                        cfg.stream.rtsp_url))
     if cfg.stream.srt_url:
-        pushes.append(("mpegts", [("onfail", "ignore")],
+        pushes.append(("mpegts", [("onfail", "ignore"),
+                                  ("use_fifo", "1"),
+                                  ("fifo_options", "drop_pkts_on_overflow=1")],
                        cfg.stream.srt_url))
 
     if not pushes:
