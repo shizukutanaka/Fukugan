@@ -273,6 +273,67 @@ class SwitchableSource:
         pass
 
 
+def test_reader_thread_start_failure_is_reported_and_cleans_up(monkeypatch):
+    cfg = Config.default_virtual()
+    for camera in cfg.cameras:
+        camera.width = 8
+        camera.height = 8
+    cfg.output.width = 16
+    cfg.output.height = 8
+
+    sources = [SwitchableSource(10), SwitchableSource(20)]
+    created = []
+
+    def fake_make_source(cam_cfg, *, virtual_parallax=24):
+        source = sources[len(created)]
+        created.append(source)
+        return source
+
+    process = FakeProcess()
+
+    def fake_start_ffmpeg(self):
+        self._proc = process
+
+    monkeypatch.setattr(pipeline_mod, "make_source", fake_make_source)
+    monkeypatch.setattr(
+        pipeline_mod, "select_encoder",
+        lambda preference, preset: EncoderChoice("libx264", False, "test"),
+    )
+    monkeypatch.setattr(Pipeline, "_start_ffmpeg", fake_start_ffmpeg)
+
+    real_thread = threading.Thread
+    starts = 0
+
+    class PartiallyFailingThread(real_thread):
+        def start(self):
+            nonlocal starts
+            starts += 1
+            if starts == 2:
+                raise RuntimeError("can't start new thread")
+            super().start()
+
+    monkeypatch.setattr(
+        pipeline_mod.threading, "Thread", PartiallyFailingThread
+    )
+
+    pipeline = Pipeline(cfg)
+    ok, message = pipeline.start()
+    assert ok, message
+
+    pipeline.run_forever()
+
+    assert pipeline.state == "error"
+    assert any(
+        "input 1" in reason
+        and "reader thread" in reason
+        and "can't start new thread" in reason
+        for reason in pipeline.reasons
+    )
+    assert process.terminated is True
+    assert pipeline._proc is None
+    assert not any(thread.is_alive() for thread in pipeline._threads)
+
+
 def test_reconnected_input_returns_fresh_frames_and_clears_degraded_state(monkeypatch):
     cfg = Config.default_virtual()
     for camera in cfg.cameras:

@@ -291,7 +291,21 @@ class Pipeline:
                 daemon=True,
                 name=f"reader-{i}",
             )
-            thread.start()
+            try:
+                thread.start()
+            except RuntimeError as exc:
+                stop.set()
+                for started in self._threads:
+                    started.join(timeout=2.0)
+                self._threads = [
+                    started for started in self._threads if started.is_alive()
+                ]
+                self._terminate_encoder()
+                self._fail(
+                    f"camera input {i}: reader thread could not be started: "
+                    f"{exc}; reduce the number of cameras or free system resources"
+                )
+                return
             self._threads.append(thread)
 
         period = 1.0 / cfg.output.fps
