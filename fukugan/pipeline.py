@@ -158,6 +158,10 @@ class Pipeline:
                 self._proc.wait(timeout=5)
             except Exception:
                 self._proc.kill()
+                try:
+                    self._proc.wait(timeout=2)
+                except Exception:
+                    pass
             self._proc = None
         with self._lock:
             if self.state != "error":
