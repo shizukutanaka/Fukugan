@@ -111,7 +111,7 @@ def _hls_options(cfg: Config) -> list[tuple[str, str]]:
     return [
         ("hls_time", str(cfg.stream.hls_segment_seconds)),
         ("hls_list_size", str(cfg.stream.hls_window)),
-        ("hls_flags", "delete_segments+append_list"),
+        ("hls_flags", "delete_segments"),
         ("hls_segment_filename",
          os.path.join(cfg.stream.hls_dir, "seg%05d.ts")),
     ]
