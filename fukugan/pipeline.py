@@ -313,18 +313,22 @@ class Pipeline:
             frame, notes = composer.compose_with_fallback(
                 result.frames, pair, ref
             )
-            if result.reasons or notes:
-                self.stats["sync_events"] += 1
+            sync_notes = bool(result.reasons or notes)
+            if sync_notes or self.state == "degraded":
+                if sync_notes:
+                    self.stats["sync_events"] += 1
                 with self._lock:
-                    self.reasons = (
+                    base_reasons = (
                         [self.encoder_choice.reason]
                         + self._calibration_warnings
-                        + result.reasons + notes
                     )
+                    if sync_notes:
+                        self.reasons = base_reasons + result.reasons + notes
                     if self.state == "running" and (result.degraded or notes):
                         self.state = "degraded"
                     elif self.state == "degraded" and not result.degraded and not notes:
                         self.state = "running"
+                        self.reasons = base_reasons
             if frame is None:
                 continue
             self.stats["frames_composed"] += 1

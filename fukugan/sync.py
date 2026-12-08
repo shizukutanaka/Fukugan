@@ -99,6 +99,12 @@ class FrameSynchronizer:
         for i in range(self.n):
             off = offsets[i]
             frame = fresh[i]
+            if (
+                self._dead[i]
+                and frame is not None
+                and abs(off) <= self.tolerance_ms
+            ):
+                self.reset_input(i)
             if self._dead[i]:
                 frames.append(self._last_frames[i])
                 held.append(self._last_frames[i] is not None)

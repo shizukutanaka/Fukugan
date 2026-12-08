@@ -77,3 +77,25 @@ def test_input_declared_dead_after_hold_limit():
     )
     assert result.dead[1] is False
     assert result.frames[1][0, 0, 0] == 22
+
+
+def test_dead_input_rejoins_when_fresh_frames_resume():
+    syncer = FrameSynchronizer(2, tolerance_ms=30, max_hold_frames=2)
+    syncer.synchronize([hist((1.0, 10)), hist((1.0, 20))], 1.0)
+
+    disconnected = hist((1.0, 20))
+    for step in range(1, 4):
+        t = 1.0 + step * 0.04
+        result = syncer.synchronize(
+            [hist((t, 10 + step)), disconnected], t
+        )
+    assert result.dead[1] is True
+    assert result.frames[1][0, 0, 0] == 20
+
+    t = 1.0 + 4 * 0.04
+    reconnected = disconnected + hist((t, 99))
+    result = syncer.synchronize([hist((t, 14)), reconnected], t)
+
+    assert result.dead[1] is False
+    assert result.held[1] is False
+    assert result.frames[1][0, 0, 0] == 99
