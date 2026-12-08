@@ -99,3 +99,13 @@ def test_dead_input_rejoins_when_fresh_frames_resume():
     assert result.dead[1] is False
     assert result.held[1] is False
     assert result.frames[1][0, 0, 0] == 99
+
+
+def test_choose_set_prefers_the_newest_frame_among_duplicate_timestamps():
+    frames, offsets = choose_set(
+        [[(1.0, frame(10)), (1.0, frame(11)), (1.0, frame(12))]],
+        1.0,
+    )
+
+    assert frames[0][0, 0, 0] == 12
+    assert offsets == [0.0]
