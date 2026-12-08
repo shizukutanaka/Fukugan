@@ -12,6 +12,40 @@ import cv2
 import numpy as np
 
 
+def frame_format_problem(frame: np.ndarray) -> str | None:
+    """Return why a frame cannot become BGR24, or None when it can."""
+    if not isinstance(frame, np.ndarray):
+        return f"expected a numpy image array, got {type(frame).__name__}"
+    if frame.ndim not in (2, 3):
+        return (
+            "expected a 2D grayscale or 3D color image, "
+            f"got shape {frame.shape}"
+        )
+    if frame.shape[0] == 0 or frame.shape[1] == 0:
+        return f"expected a non-empty image, got shape {frame.shape}"
+    channels = 1 if frame.ndim == 2 else frame.shape[2]
+    if channels not in (1, 3, 4):
+        return (
+            "expected 1, 3, or 4 image channels, "
+            f"got shape {frame.shape}"
+        )
+    if frame.dtype != np.uint8:
+        return f"expected uint8 data, got dtype {frame.dtype}"
+    return None
+
+
+def as_bgr(frame: np.ndarray) -> np.ndarray:
+    """Normalize a camera frame to the BGR24 format the encoder consumes."""
+    problem = frame_format_problem(frame)
+    if problem is not None:
+        raise ValueError(problem)
+    if frame.ndim == 2 or (frame.ndim == 3 and frame.shape[2] == 1):
+        return cv2.cvtColor(frame, cv2.COLOR_GRAY2BGR)
+    if frame.shape[2] == 4:
+        return cv2.cvtColor(frame, cv2.COLOR_BGRA2BGR)
+    return frame
+
+
 def translate(frame: np.ndarray, dx: int, dy: int) -> np.ndarray:
     """Shift a frame by (dx, dy) pixels, filling exposed edges with black."""
     if dx == 0 and dy == 0:
@@ -75,7 +109,7 @@ class StereoComposer:
 
     def _prepare(self, frame: np.ndarray, eye: int,
                  offset: tuple[int, int], use_rectify: bool) -> np.ndarray:
-        img = frame
+        img = as_bgr(frame)
         if use_rectify:
             mapx, mapy = self.rectify_maps[eye]
             img = cv2.remap(img, mapx, mapy, cv2.INTER_LINEAR)
@@ -130,6 +164,19 @@ class StereoComposer:
             )
         if left is None or right is None:
             return None, reasons + ["both eyes could not be filled"]
+        format_problems = []
+        for label, camera_index, frame in (
+            ("left", li, left),
+            ("right", ri, right),
+        ):
+            problem = frame_format_problem(frame)
+            if problem is not None:
+                format_problems.append(
+                    f"{label} camera {camera_index} frame format unsupported: "
+                    f"{problem}"
+                )
+        if format_problems:
+            return None, reasons + format_problems
         rectification_problem = self._rectification_problem(left, right)
         if rectification_problem is not None:
             reasons.append(rectification_problem)

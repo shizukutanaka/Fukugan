@@ -1358,3 +1358,85 @@ def test_reader_drops_future_timestamps_so_corrected_frames_can_reenter():
     assert len(history) == 1
     assert history[0][1][0, 0, 0] == 21
     assert history[0][0] <= time.monotonic()
+
+
+def test_input_pixel_format_switch_keeps_compose_loop_alive(monkeypatch):
+    cfg = Config.default_virtual()
+    for camera in cfg.cameras:
+        camera.width = 8
+        camera.height = 8
+        camera.fps = 100
+    cfg.output.width = 16
+    cfg.output.height = 8
+    cfg.output.fps = 50
+
+    class FormatSwitchingSource:
+        def __init__(self, value: int):
+            self.value = value
+            self.channels = 3
+            self.closed = False
+
+        def open(self):
+            pass
+
+        def read(self):
+            time.sleep(0.001)
+            if self.closed:
+                return None
+            shape = (8, 8, self.channels) if self.channels != 1 else (8, 8)
+            frame = np.full(shape, self.value, dtype=np.uint8)
+            return time.monotonic(), frame
+
+        def close(self):
+            self.closed = True
+
+    sources = [FormatSwitchingSource(10), FormatSwitchingSource(20)]
+    created = []
+
+    def fake_make_source(cam_cfg, *, virtual_parallax=24):
+        source = sources[len(created)]
+        created.append(source)
+        return source
+
+    def fake_start_ffmpeg(self):
+        self._proc = FakeProcess()
+
+    monkeypatch.setattr(pipeline_mod, "make_source", fake_make_source)
+    monkeypatch.setattr(
+        pipeline_mod, "select_encoder",
+        lambda preference, preset: EncoderChoice("libx264", False, "test"),
+    )
+    monkeypatch.setattr(Pipeline, "_start_ffmpeg", fake_start_ffmpeg)
+
+    pipeline = Pipeline(cfg)
+    loop = None
+    try:
+        ok, message = pipeline.start()
+        assert ok, message
+        loop = threading.Thread(target=pipeline.run_forever, daemon=True)
+        loop.start()
+
+        deadline = time.monotonic() + 1
+        while pipeline.stats["frames_written"] < 3 and time.monotonic() < deadline:
+            time.sleep(0.005)
+        assert pipeline.stats["frames_written"] >= 3
+        written_before_switch = pipeline.stats["frames_written"]
+
+        for source in sources:
+            source.channels = 1
+        deadline = time.monotonic() + 1
+        while (
+            pipeline.stats["frames_written"] < written_before_switch + 3
+            and time.monotonic() < deadline
+        ):
+            time.sleep(0.005)
+
+        assert pipeline.stats["frames_written"] >= written_before_switch + 3
+        assert loop.is_alive()
+        assert pipeline.state == "running"
+        assert pipeline._latest_preview is not None
+        assert pipeline._latest_preview.shape == (8, 16, 3)
+    finally:
+        pipeline.stop()
+        if loop is not None:
+            loop.join(timeout=1)
