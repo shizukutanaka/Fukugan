@@ -101,6 +101,34 @@ class FakeProcess:
         self.killed = True
 
 
+def test_stop_reaps_encoder_killed_after_shutdown_timeout():
+    cfg = Config.default_virtual()
+    pipeline = Pipeline(cfg)
+
+    class HangingProcess(FakeProcess):
+        def __init__(self):
+            super().__init__()
+            self.wait_timeouts = []
+            self.reaped = False
+
+        def wait(self, timeout=None):
+            self.wait_timeouts.append(timeout)
+            if not self.killed:
+                raise pipeline_mod.subprocess.TimeoutExpired("ffmpeg", timeout)
+            self.reaped = True
+            return -9
+
+    proc = HangingProcess()
+    pipeline._proc = proc
+
+    pipeline.stop()
+
+    assert proc.killed
+    assert proc.wait_timeouts == [5, 2]
+    assert proc.reaped
+    assert pipeline._proc is None
+
+
 def test_start_ffmpeg_clears_stale_hls_output(monkeypatch, tmp_path):
     stale_playlist = tmp_path / "index.m3u8"
     stale_playlist.write_text("#EXTM3U\nseg00000.ts\n", encoding="utf-8")
