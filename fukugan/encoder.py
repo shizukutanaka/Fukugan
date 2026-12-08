@@ -134,7 +134,8 @@ def build_command(cfg: Config, choice: EncoderChoice,
     cmd = [
         ffmpeg, "-hide_banner", "-loglevel", "warning",
         "-f", "rawvideo", "-pix_fmt", "bgr24",
-        "-s", f"{out.width}x{out.height}", "-r", str(out.fps),
+        "-s", f"{out.width}x{out.height}", "-framerate", str(out.fps),
+        "-use_wallclock_as_timestamps", "1",
         "-i", "-",
         # Explicit mapping: the tee muxer (used when pushing) performs
         # no automatic stream selection on modern FFmpeg.
