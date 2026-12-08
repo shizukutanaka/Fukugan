@@ -1070,3 +1070,37 @@ def test_reader_drops_frames_whose_timestamps_move_backwards():
     assert len(history) == 1
     assert history[0][0] == 2.0
     assert history[0][1][0, 0, 0] == 20
+
+
+class FutureThenCorrectedTimestampSource:
+    def __init__(self, stop: threading.Event):
+        self.stop = stop
+        self.frames = 0
+
+    def read(self):
+        if self.frames == 0:
+            self.frames += 1
+            return (
+                time.monotonic() + 0.5,
+                np.full((8, 8, 3), 20, dtype=np.uint8),
+            )
+        if self.frames == 1:
+            self.frames += 1
+            return (
+                time.monotonic(),
+                np.full((8, 8, 3), 21, dtype=np.uint8),
+            )
+        self.stop.set()
+        return None
+
+
+def test_reader_drops_future_timestamps_so_corrected_frames_can_reenter():
+    stop = threading.Event()
+    history = deque(maxlen=8)
+    source = FutureThenCorrectedTimestampSource(stop)
+
+    Pipeline(Config.default_virtual())._reader(source, history, stop)
+
+    assert len(history) == 1
+    assert history[0][1][0, 0, 0] == 21
+    assert history[0][0] <= time.monotonic()
