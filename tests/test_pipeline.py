@@ -506,6 +506,138 @@ def test_recovered_pair_camera_is_followed_after_all_inputs_stop(monkeypatch):
             loop.join(timeout=1)
 
 
+class ConfiguredSource:
+    VALUES = {"A": 10, "B": 20, "C": 30}
+
+    def __init__(self, cfg):
+        self.label = cfg.label
+        self.value = self.VALUES[cfg.label]
+        self.closed = False
+        self.live = True
+
+    def open(self):
+        pass
+
+    def read(self):
+        time.sleep(0.001)
+        if not self.live:
+            return None
+        frame = np.full((8, 8, 3), self.value, dtype=np.uint8)
+        return time.monotonic(), frame
+
+    def close(self):
+        self.closed = True
+
+
+def configured_pipeline(monkeypatch, labels: list[str]):
+    cfg = Config()
+    cfg.cameras = [
+        CameraConfig(type="virtual", label=label, width=8, height=8)
+        for label in labels
+    ]
+    cfg.output.width = 16
+    cfg.output.height = 8
+    cfg.output.fps = 50
+    cfg.sync.tolerance_ms = 40
+    cfg.sync.max_hold_frames = 2
+    created = []
+
+    def fake_make_source(cam_cfg, *, virtual_parallax=24):
+        source = ConfiguredSource(cam_cfg)
+        created.append(source)
+        return source
+
+    def fake_start_ffmpeg(self):
+        self._proc = FakeProcess()
+
+    monkeypatch.setattr(pipeline_mod, "make_source", fake_make_source)
+    monkeypatch.setattr(
+        pipeline_mod, "select_encoder",
+        lambda preference, preset: EncoderChoice("libx264", False, "test"),
+    )
+    monkeypatch.setattr(Pipeline, "_start_ffmpeg", fake_start_ffmpeg)
+    return cfg, created
+
+
+def right_eye_value(pipeline):
+    frame = pipeline._latest_preview
+    return None if frame is None else int(frame[0, 12, 0])
+
+
+def wait_for_right_eye(pipeline, value: int, timeout: float = 1.0) -> bool:
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if right_eye_value(pipeline) == value:
+            return True
+        time.sleep(0.005)
+    return False
+
+
+def test_running_pipeline_follows_added_camera_in_outermost_pair(monkeypatch):
+    cfg, created = configured_pipeline(monkeypatch, ["A", "B"])
+    pipeline = Pipeline(cfg)
+    loop = None
+    try:
+        ok, message = pipeline.start()
+        assert ok, message
+        loop = threading.Thread(target=pipeline.run_forever, daemon=True)
+        loop.start()
+        assert wait_for_right_eye(pipeline, 20)
+
+        cfg.cameras.append(
+            CameraConfig(type="virtual", label="C", width=8, height=8)
+        )
+
+        assert wait_for_right_eye(pipeline, 30)
+        assert pipeline.status()["pair"] == [0, 2]
+        assert pipeline.status()["reference"] == 1
+        assert any(
+            source.label == "C" and not source.closed for source in created
+        )
+    finally:
+        pipeline.stop()
+        if loop is not None:
+            loop.join(timeout=1)
+
+
+def test_running_pipeline_follows_removed_camera_in_outermost_pair(monkeypatch):
+    cfg, created = configured_pipeline(monkeypatch, ["A", "B", "C"])
+    pipeline = Pipeline(cfg)
+    loop = None
+    try:
+        ok, message = pipeline.start()
+        assert ok, message
+        loop = threading.Thread(target=pipeline.run_forever, daemon=True)
+        loop.start()
+        assert wait_for_right_eye(pipeline, 30)
+
+        created[2].live = False
+        deadline = time.monotonic() + 1
+        while (
+            not any("input 2" in r and "marked stopped" in r
+                    for r in pipeline.reasons)
+            and time.monotonic() < deadline
+        ):
+            time.sleep(0.005)
+        assert any("input 2" in r and "marked stopped" in r
+                   for r in pipeline.reasons)
+
+        cfg.cameras.pop()
+
+        assert wait_for_right_eye(pipeline, 20)
+        deadline = time.monotonic() + 1
+        while pipeline.state != "running" and time.monotonic() < deadline:
+            time.sleep(0.005)
+        assert pipeline.state == "running"
+        assert not any("input 2" in reason for reason in pipeline.reasons)
+        assert pipeline.status()["pair"] == [0, 1]
+        assert all(source.closed for source in created if source.label == "C")
+    finally:
+        pipeline.stop()
+        if loop is not None:
+            loop.join(timeout=1)
+
+
 def sync_probe_frame(value: int) -> np.ndarray:
     return np.full((4, 4, 3), value, dtype=np.uint8)
 
