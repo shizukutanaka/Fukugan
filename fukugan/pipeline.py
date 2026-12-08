@@ -8,6 +8,7 @@ is exposed through `status()` -- nothing fails silently.
 
 from __future__ import annotations
 
+import math
 import os
 import subprocess
 import threading
@@ -333,6 +334,7 @@ class Pipeline:
             reference_ts = self._reference_ts(
                 history_snapshot, ref, pair,
                 tolerance_ms=cfg.sync.tolerance_ms,
+                now=time.monotonic(),
             )
             result = syncer.synchronize(history_snapshot, reference_ts)
             # A missing non-pair input must not stall the stream: the
@@ -387,15 +389,32 @@ class Pipeline:
 
     @staticmethod
     def _reference_ts(
-        histories, ref: int, pair: tuple[int, int], *, tolerance_ms: float
+        histories, ref: int, pair: tuple[int, int], *,
+        tolerance_ms: float, now: float
     ) -> float:
         """Sync reference: the center camera's newest frame when it agrees
-        with the stereo pair, else the consensus time across them."""
+        with the stereo pair, else the consensus time across them.
+
+        Camera timestamps use the local monotonic clock, so a timestamp in
+        the future is evidence of a broken input rather than a usable sync
+        reference.
+        """
         indices = list(dict.fromkeys((*pair, ref)))
-        candidates = [histories[i][-1][0] for i in indices if histories[i]]
-        consensus = sorted(candidates)[len(candidates) // 2]
-        if ref not in pair and histories[ref]:
-            center_ts = histories[ref][-1][0]
+        usable: dict[int, float] = {}
+        for i in indices:
+            if not histories[i]:
+                continue
+            ts = histories[i][-1][0]
+            if math.isfinite(ts) and ts <= now:
+                usable[i] = ts
+        candidates = list(usable.values())
+        consensus = (
+            sorted(candidates)[len(candidates) // 2]
+            if candidates
+            else now
+        )
+        if ref not in pair and ref in usable:
+            center_ts = usable[ref]
             if abs(center_ts - consensus) * 1000.0 <= tolerance_ms:
                 return center_ts
         return consensus
