@@ -2,8 +2,8 @@
 
 Order of operations per eye:
   1. rectification maps (when calibration is loaded),
-  2. manual offset translation (always available, calibration or not),
-  3. resize into the eye's half of the output frame.
+  2. resize into the eye's half of the output frame,
+  3. manual offset translation (always available, calibration or not).
 """
 
 from __future__ import annotations
@@ -79,10 +79,10 @@ class StereoComposer:
         if use_rectify:
             mapx, mapy = self.rectify_maps[eye]
             img = cv2.remap(img, mapx, mapy, cv2.INTER_LINEAR)
-        img = translate(img, offset[0], offset[1])
         if img.shape[1] != self.eye_w or img.shape[0] != self.out_h:
             img = cv2.resize(img, (self.eye_w, self.out_h),
                              interpolation=cv2.INTER_AREA)
+        img = translate(img, offset[0], offset[1])
         return img
 
     def compose(self, left: np.ndarray, right: np.ndarray) -> np.ndarray:

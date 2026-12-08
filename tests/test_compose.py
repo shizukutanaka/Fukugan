@@ -48,6 +48,25 @@ def test_manual_offsets_applied_per_eye():
     assert out[27, 100 + 45, 0] == 255
 
 
+def left_border_width(frame: np.ndarray) -> int:
+    comp = StereoComposer(32, 8, left_offset=(4, 0))
+    out = comp.compose(frame, frame)
+    width = 0
+    for value in out[0, :16, 0]:
+        if value != 0:
+            break
+        width += 1
+    return width
+
+
+def test_manual_offset_keeps_output_scale_when_input_resolution_changes():
+    original = np.full((8, 16, 3), 255, dtype=np.uint8)
+    half_resolution = np.full((4, 8, 3), 255, dtype=np.uint8)
+
+    assert left_border_width(original) == 4
+    assert left_border_width(half_resolution) == 4
+
+
 def test_fallback_substitutes_center_camera():
     comp = StereoComposer(200, 50)
     frames = [solid(30), solid(90), None]  # pair (0, 2), reference 1
