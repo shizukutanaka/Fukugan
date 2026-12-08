@@ -13,6 +13,9 @@ from dataclasses import dataclass, field, asdict
 from typing import Any
 
 
+MAX_FRAME_DIMENSION = 2**31 - 1
+
+
 @dataclass
 class CameraConfig:
     type: str = "device"  # "device" | "virtual"
@@ -177,6 +180,12 @@ class Config:
                 f"config file is not valid JSON: {path}: {exc}"
             )
             return cfg
+        except ValueError as exc:
+            cfg = cls()
+            cfg.load_errors.append(
+                f"config file could not be parsed: {path}: {exc}"
+            )
+            return cfg
         return cls.from_dict(data)
 
     @classmethod
@@ -231,6 +240,15 @@ class Config:
                     f"camera {i}: width/height must be positive, "
                     f"got {cam.width}x{cam.height}"
                 )
+            for field_name, value in (
+                ("width", cam.width),
+                ("height", cam.height),
+            ):
+                if value > MAX_FRAME_DIMENSION:
+                    errors.append(
+                        f"camera {i}: {field_name} out of range: {value} "
+                        f"(max {MAX_FRAME_DIMENSION})"
+                    )
             if not (1 <= cam.fps <= 240):
                 errors.append(f"camera {i}: fps out of range: {cam.fps}")
         if self.pair:
@@ -253,6 +271,15 @@ class Config:
             errors.append(
                 f"output size must be positive, got {out.width}x{out.height}"
             )
+        for field_name, value in (
+            ("width", out.width),
+            ("height", out.height),
+        ):
+            if value > MAX_FRAME_DIMENSION:
+                errors.append(
+                    f"output {field_name} out of range: {value} "
+                    f"(max {MAX_FRAME_DIMENSION})"
+                )
         if out.width % 2 != 0:
             errors.append(
                 "output width must be even (two eyes side by side)"

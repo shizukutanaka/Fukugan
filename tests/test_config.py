@@ -148,6 +148,28 @@ def test_camera_width_type_error_is_load_error_not_exception():
     assert "camera 0: width must be an integer, got str" in errors
 
 
+@pytest.mark.parametrize("field", ["width", "height"])
+def test_camera_dimensions_above_implementation_limit_rejected(field):
+    data = valid_config_dict()
+    data["cameras"][0][field] = 2**31
+    cfg = Config.from_dict(data)
+    errors = cfg.validate()
+    assert any(
+        f"camera 0: {field} out of range" in error for error in errors
+    )
+
+
+@pytest.mark.parametrize("field", ["width", "height"])
+def test_output_dimensions_above_implementation_limit_rejected(field):
+    data = valid_config_dict()
+    data["output"][field] = 2**31
+    cfg = Config.from_dict(data)
+    errors = cfg.validate()
+    assert any(
+        f"output {field} out of range" in error for error in errors
+    )
+
+
 def test_output_width_type_error_is_load_error_not_exception():
     data = valid_config_dict()
     data["output"]["width"] = "2560"
@@ -261,6 +283,24 @@ def test_bool_is_not_accepted_for_tolerance_ms():
     assert cfg.sync.tolerance_ms == 50.0
     assert (
         "sync.tolerance_ms must be a number (float or int), got bool" in errors
+    )
+
+
+def test_json_integer_digit_limit_reports_load_error(tmp_path):
+    data = Config.default_virtual().to_dict()
+    text = json.dumps(data).replace(
+        '"width": 1280', '"width": 1' + '0' * 4999, 1
+    )
+    path = tmp_path / "huge-integer.json"
+    path.write_text(text, encoding="utf-8")
+
+    cfg = Config.from_json_file(str(path))
+    errors = cfg.validate()
+
+    assert errors
+    assert any(
+        "config file could not be parsed" in error and str(path) in error
+        for error in errors
     )
 
 
