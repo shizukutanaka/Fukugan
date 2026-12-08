@@ -192,3 +192,21 @@ def test_valid_alignment_body_is_applied(running_app):
     assert payload["alignment"] == {
         "left_x": 3, "left_y": 0, "right_x": 0, "right_y": -2,
     }
+
+
+def test_rejected_alignment_write_does_not_partially_apply(running_app):
+    status, _ = request(
+        running_app, "POST", "/api/alignment",
+        body=json.dumps({"left_x": 1, "left_y": 2, "right_x": 3, "right_y": 4}),
+    )
+    assert status == 200
+
+    status, body = request(
+        running_app, "POST", "/api/alignment",
+        body=json.dumps({"left_x": 9, "left_y": 8, "right_x": 7, "right_y": None}),
+    )
+
+    assert status == 400
+    assert "right_y" in json.loads(body)["error"]
+    align = running_app.pipeline.cfg.alignment
+    assert (align.left_x, align.left_y, align.right_x, align.right_y) == (1, 2, 3, 4)
