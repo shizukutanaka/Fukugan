@@ -6,7 +6,7 @@ from collections import deque
 import numpy as np
 
 import fukugan.pipeline as pipeline_mod
-from fukugan.config import Config
+from fukugan.config import CameraConfig, Config
 from fukugan.encoder import EncoderChoice
 from fukugan.pipeline import HlsOutputMonitor, Pipeline
 from fukugan.sync import FrameSynchronizer
@@ -442,6 +442,70 @@ def test_reconnected_input_returns_fresh_frames_and_clears_degraded_state(monkey
             loop.join(timeout=1)
 
 
+def test_recovered_pair_camera_is_followed_after_all_inputs_stop(monkeypatch):
+    cfg = Config()
+    cfg.cameras = [
+        CameraConfig(type="virtual", label="L", width=8, height=8),
+        CameraConfig(type="virtual", label="C", width=8, height=8),
+        CameraConfig(type="virtual", label="R", width=8, height=8),
+    ]
+    cfg.output.width = 16
+    cfg.output.height = 8
+    cfg.output.fps = 50
+    cfg.sync.tolerance_ms = 40
+    cfg.sync.max_hold_frames = 2
+
+    sources = [SwitchableSource(10), SwitchableSource(20), SwitchableSource(30)]
+    created = []
+
+    def fake_make_source(cam_cfg, *, virtual_parallax=24):
+        source = sources[len(created)]
+        created.append(source)
+        return source
+
+    def fake_start_ffmpeg(self):
+        self._proc = FakeProcess()
+
+    monkeypatch.setattr(pipeline_mod, "make_source", fake_make_source)
+    monkeypatch.setattr(
+        pipeline_mod, "select_encoder",
+        lambda preference, preset: EncoderChoice("libx264", False, "test"),
+    )
+    monkeypatch.setattr(Pipeline, "_start_ffmpeg", fake_start_ffmpeg)
+
+    pipeline = Pipeline(cfg)
+    loop = None
+    try:
+        ok, message = pipeline.start()
+        assert ok, message
+        loop = threading.Thread(target=pipeline.run_forever, daemon=True)
+        loop.start()
+
+        def right_value():
+            frame = pipeline._latest_preview
+            return None if frame is None else int(frame[0, 12, 0])
+
+        deadline = time.monotonic() + 1
+        while right_value() != 30 and time.monotonic() < deadline:
+            time.sleep(0.005)
+        assert right_value() == 30
+
+        for source in sources:
+            source.live = False
+        time.sleep(0.25)
+
+        sources[2].value = 99
+        sources[2].live = True
+        deadline = time.monotonic() + 1
+        while right_value() != 99 and time.monotonic() < deadline:
+            time.sleep(0.005)
+        assert right_value() == 99
+    finally:
+        pipeline.stop()
+        if loop is not None:
+            loop.join(timeout=1)
+
+
 def sync_probe_frame(value: int) -> np.ndarray:
     return np.full((4, 4, 3), value, dtype=np.uint8)
 
@@ -521,6 +585,39 @@ def test_reference_timestamp_rejects_skewed_stereo_pair_camera():
     )
 
 
+def test_reference_timestamp_ignores_stale_inputs_after_partial_recovery():
+    now = 2.0
+    histories = [
+        [(1.0, sync_probe_frame(20))],
+        [(1.0, sync_probe_frame(21))],
+        [(now, sync_probe_frame(99))],
+    ]
+
+    reference = Pipeline._reference_ts(
+        histories, ref=1, pair=(0, 2), tolerance_ms=50, now=now,
+        stale_after_ms=[100.0, 100.0, 100.0],
+    )
+
+    assert reference == now
+
+
+def test_reference_timestamp_accepts_slow_camera_inside_staleness_budget():
+    frame_ts = 2.0
+    now = frame_ts + 0.5
+    histories = [
+        [(frame_ts, sync_probe_frame(20))],
+        [(frame_ts, sync_probe_frame(21))],
+        [(frame_ts, sync_probe_frame(30))],
+    ]
+
+    reference = Pipeline._reference_ts(
+        histories, ref=1, pair=(0, 2), tolerance_ms=50, now=now,
+        stale_after_ms=[1000.0, 1000.0, 1000.0],
+    )
+
+    assert reference == frame_ts
+
+
 def test_reference_timestamp_prefers_center_camera_within_tolerance():
     t = 2.0
     center_ts = t + 0.02
@@ -577,7 +674,8 @@ def test_run_loop_feeds_previous_reference_back_as_monotonic_floor(monkeypatch):
     minima = []
 
     def fake_reference_ts(
-        histories, ref, pair, *, tolerance_ms, now, minimum_ts=None
+        histories, ref, pair, *, tolerance_ms, now, minimum_ts=None,
+        stale_after_ms=None,
     ):
         minima.append((minimum_ts, now))
         return now if len(minima) == 1 else now - 1.0
