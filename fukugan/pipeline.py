@@ -364,15 +364,16 @@ class Pipeline:
     def _reference_ts(
         histories, ref: int, pair: tuple[int, int], *, tolerance_ms: float
     ) -> float:
-        """Sync reference: the center camera's newest frame when it is close
-        to the stereo pair, else the newest frame across the pair."""
-        candidates = [histories[i][-1][0] for i in pair if histories[i]]
-        pair_reference = max(candidates)
+        """Sync reference: the center camera's newest frame when it agrees
+        with the stereo pair, else the consensus time across them."""
+        indices = list(dict.fromkeys((*pair, ref)))
+        candidates = [histories[i][-1][0] for i in indices if histories[i]]
+        consensus = sorted(candidates)[len(candidates) // 2]
         if ref not in pair and histories[ref]:
             center_ts = histories[ref][-1][0]
-            if abs(center_ts - pair_reference) * 1000.0 <= tolerance_ms:
+            if abs(center_ts - consensus) * 1000.0 <= tolerance_ms:
                 return center_ts
-        return pair_reference
+        return consensus
 
     # -- introspection ------------------------------------------------------
 

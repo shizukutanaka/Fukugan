@@ -406,6 +406,31 @@ def test_reference_timestamp_does_not_follow_skewed_center_camera():
     )
 
 
+def test_reference_timestamp_rejects_skewed_stereo_pair_camera():
+    t = 2.0
+    histories = [
+        [(t + 0.5, sync_probe_frame(20))],
+        [(t, sync_probe_frame(21))],
+        [(t - 0.01, sync_probe_frame(30))],
+    ]
+
+    reference = Pipeline._reference_ts(
+        histories, ref=1, pair=(0, 2), tolerance_ms=50
+    )
+
+    assert reference == t
+    result = FrameSynchronizer(
+        3, tolerance_ms=50, max_hold_frames=0
+    ).synchronize(histories, reference)
+    assert result.frames[1][0, 0, 0] == 21
+    assert result.frames[2][0, 0, 0] == 30
+    assert result.dead[0] is True
+    assert any(
+        "input 0" in reason and "marked stopped" in reason
+        for reason in result.reasons
+    )
+
+
 def test_reference_timestamp_prefers_center_camera_within_tolerance():
     t = 2.0
     center_ts = t + 0.02
