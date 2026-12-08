@@ -90,6 +90,7 @@ class Pipeline:
         }
         self._lock = threading.Lock()
         self._stop = threading.Event()
+        self._capture_stop = threading.Event()
         self._threads: list[threading.Thread] = []
         self._sources: list = []
         self._histories: list[deque] = []
@@ -124,6 +125,7 @@ class Pipeline:
             self._fail(str(exc))
             return False, str(exc)
         self._stop = threading.Event()
+        self._capture_stop = threading.Event()
         self._started_at = time.monotonic()
         with self._lock:
             self.state = "running"
@@ -131,17 +133,8 @@ class Pipeline:
         return True, "started"
 
     def stop(self) -> None:
-        stop = self._stop
-        stop.set()
-        for thread in self._threads:
-            thread.join(timeout=2.0)
-        self._threads = []
-        for src in self._sources:
-            try:
-                src.close()
-            except Exception:
-                pass
-        self._sources = []
+        self._stop.set()
+        self._stop_capture_inputs()
         if self._proc is not None:
             try:
                 if self._proc.stdin:
@@ -165,6 +158,43 @@ class Pipeline:
             except Exception:
                 pass
         self._sources = []
+
+    def _stop_capture_inputs(self) -> None:
+        self._capture_stop.set()
+        for thread in list(self._threads):
+            thread.join(timeout=2.0)
+        self._threads = []
+        for src in list(self._sources):
+            try:
+                src.close()
+            except Exception:
+                pass
+        self._sources = []
+
+    def _capture_fingerprint(self) -> tuple:
+        """Capture-affecting camera configuration as a comparable value."""
+        return (
+            tuple(
+                (
+                    camera.type,
+                    camera.index,
+                    camera.width,
+                    camera.height,
+                    camera.fps,
+                    camera.hue,
+                )
+                for camera in self.cfg.cameras
+            ),
+            tuple(self.cfg.pair),
+        )
+
+    def _replace_capture_inputs(self) -> None:
+        errors = self.cfg.validate()
+        if errors:
+            raise SourceError("; ".join(errors))
+        self._stop_capture_inputs()
+        self._capture_stop = threading.Event()
+        self._open_sources()
 
     # -- setup ------------------------------------------------------------
 
@@ -273,66 +303,110 @@ class Pipeline:
                 continue
             history.append((ts, frame))
 
-    # -- main loop ----------------------------------------------------------
-
-    def run_forever(self) -> None:
-        """Blocking compose/encode loop; call from the main thread or a
-        dedicated thread after start()."""
-        cfg = self.cfg
-        pair = cfg.select_pair()
-        ref = cfg.reference_index()
-        stop = self._stop
-        sources = list(self._sources)
-        source_ok = list(self._source_ok)
-        histories = list(self._histories)
-        syncer = FrameSynchronizer(
-            len(cfg.cameras),
-            tolerance_ms=cfg.sync.tolerance_ms,
-            max_hold_frames=cfg.sync.max_hold_frames,
-        )
-        composer = StereoComposer(
-            cfg.output.width, cfg.output.height,
-            left_offset=(cfg.alignment.left_x, cfg.alignment.left_y),
-            right_offset=(cfg.alignment.right_x, cfg.alignment.right_y),
-            rectify_maps=getattr(self, "_rectify_maps", None),
-        )
-        stale_after_ms = [
-            max(
-                cfg.sync.tolerance_ms,
-                cfg.sync.max_hold_frames * 1000.0 / max(1, camera.fps),
-            )
-            for camera in cfg.cameras
-        ]
-        for i in range(len(cfg.cameras)):
+    def _start_reader_threads(
+        self,
+        sources: list,
+        source_ok: list[bool],
+        histories: list[deque],
+        capture_stop: threading.Event,
+    ) -> str | None:
+        for i in range(len(sources)):
             if not source_ok[i]:
                 continue  # failed sources stay silent; sync reports them
             thread = threading.Thread(
                 target=self._reader,
-                args=(sources[i], histories[i], stop),
+                args=(sources[i], histories[i], capture_stop),
                 daemon=True,
                 name=f"reader-{i}",
             )
             try:
                 thread.start()
             except RuntimeError as exc:
-                stop.set()
+                capture_stop.set()
                 for started in self._threads:
                     started.join(timeout=2.0)
                 self._threads = [
                     started for started in self._threads if started.is_alive()
                 ]
-                self._terminate_encoder()
-                self._fail(
+                return (
                     f"camera input {i}: reader thread could not be started: "
                     f"{exc}; reduce the number of cameras or free system resources"
                 )
-                return
             self._threads.append(thread)
+        return None
+
+    # -- main loop ----------------------------------------------------------
+
+    def run_forever(self) -> None:
+        """Blocking compose/encode loop; call from the main thread or a
+        dedicated thread after start()."""
+        cfg = self.cfg
+        stop = self._stop
+
+        def start_capture():
+            sources = list(self._sources)
+            source_ok = list(self._source_ok)
+            histories = list(self._histories)
+            syncer = FrameSynchronizer(
+                len(cfg.cameras),
+                tolerance_ms=cfg.sync.tolerance_ms,
+                max_hold_frames=cfg.sync.max_hold_frames,
+            )
+            stale_after_ms = [
+                max(
+                    cfg.sync.tolerance_ms,
+                    cfg.sync.max_hold_frames * 1000.0 / max(1, camera.fps),
+                )
+                for camera in cfg.cameras
+            ]
+            reader_error = self._start_reader_threads(
+                sources, source_ok, histories, self._capture_stop
+            )
+            state = (
+                cfg.select_pair(),
+                cfg.reference_index(),
+                histories,
+                syncer,
+                stale_after_ms,
+            )
+            return state, reader_error
+
+        composer = StereoComposer(
+            cfg.output.width, cfg.output.height,
+            left_offset=(cfg.alignment.left_x, cfg.alignment.left_y),
+            right_offset=(cfg.alignment.right_x, cfg.alignment.right_y),
+            rectify_maps=getattr(self, "_rectify_maps", None),
+        )
+        capture_fingerprint = self._capture_fingerprint()
+        capture_state, reader_error = start_capture()
+        if reader_error is not None:
+            self._terminate_encoder()
+            self._fail(reader_error)
+            return
+        pair, ref, histories, syncer, stale_after_ms = capture_state
 
         period = 1.0 / cfg.output.fps
         next_tick = time.monotonic()
         last_reference_ts: float | None = None
         while not stop.is_set():
+            if self._capture_fingerprint() != capture_fingerprint:
+                try:
+                    self._replace_capture_inputs()
+                except SourceError as exc:
+                    self._terminate_encoder()
+                    self._fail(
+                        "camera configuration change could not be applied: "
+                        f"{exc}"
+                    )
+                    return
+                capture_state, reader_error = start_capture()
+                if reader_error is not None:
+                    self._terminate_encoder()
+                    self._fail(reader_error)
+                    return
+                pair, ref, histories, syncer, stale_after_ms = capture_state
+                capture_fingerprint = self._capture_fingerprint()
+                last_reference_ts = None
             now = time.monotonic()
             if now < next_tick:
                 time.sleep(min(next_tick - now, 0.005))
