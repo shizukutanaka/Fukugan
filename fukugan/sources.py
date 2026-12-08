@@ -158,7 +158,13 @@ class DeviceCameraSource:
         self._failures = 0
 
     def open(self) -> None:
-        cap = cv2.VideoCapture(self.cfg.index)
+        try:
+            cap = cv2.VideoCapture(self.cfg.index)
+        except cv2.error as exc:
+            raise SourceError(
+                f"{self.name}: cannot open device index {self.cfg.index} "
+                "(OpenCV rejected the device index)"
+            ) from exc
         if not cap.isOpened():
             cap.release()
             raise SourceError(
