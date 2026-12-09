@@ -12,6 +12,7 @@ import numpy as np
 import pytest
 
 from fukugan.calibrate import (
+    MAX_JSON_FILE_BYTES,
     CalibrationResult,
     board_object_points,
     calibrate_pair,
@@ -737,3 +738,27 @@ def test_load_calibration_rejects_deeply_nested_json(tmp_path):
     )
     with pytest.raises(ValueError, match="nesting is too deep"):
         load_calibration(str(directory))
+
+
+def test_load_calibration_rejects_oversized_json(tmp_path):
+    # A file past the size cap must be rejected by size, with a reason,
+    # before it is read: json.load would otherwise pay ~10x the file
+    # size in memory before field validation could reject anything
+    # (a 105 MB flat JSON measured ~1.1 GB RSS / ~47 s).
+    directory = tmp_path / "calibration"
+    directory.mkdir()
+    (directory / "calibration.json").write_text(
+        '{"padding": "' + "x" * MAX_JSON_FILE_BYTES + '"}',
+        encoding="utf-8",
+    )
+    with pytest.raises(ValueError, match="too large"):
+        load_calibration(str(directory))
+
+
+def test_saved_calibration_is_far_below_size_cap(tmp_path):
+    # Pin the yardstick: a calibration the product itself writes must
+    # stay far below the cap, so the cap can only ever reject files no
+    # real calibration resembles.
+    save_calibration(synthetic_result(), str(tmp_path))
+    size = (tmp_path / "calibration.json").stat().st_size
+    assert size < MAX_JSON_FILE_BYTES // 100

@@ -9,11 +9,24 @@ from __future__ import annotations
 
 import json
 import math
+import os
 from dataclasses import dataclass, field, asdict
 from typing import Any
 
 
 MAX_FRAME_DIMENSION = 2**31 - 1
+
+# Largest config file from_json_file will read. A real config is a few
+# hundred bytes (examples/config.example.json is 562 bytes; hundreds of
+# cameras would still stay in the tens of kilobytes), so this leaves
+# orders of magnitude of headroom -- but json.load reads and builds the
+# whole document before any validation can run, at roughly ten times
+# the file size in memory (measured: a 105 MB flat JSON costs ~1.1 GB
+# RSS and ~60 s), so an unbounded file is an unbounded cost that never
+# reaches the reasoned load_errors path. The HTTP API caps request
+# bodies separately (MAX_JSON_BODY_BYTES in server.py); this is the
+# matching bound for the file path.
+MAX_JSON_FILE_BYTES = 1024 * 1024
 
 
 @dataclass
@@ -161,6 +174,19 @@ class Config:
 
     @classmethod
     def from_json_file(cls, path: str) -> "Config":
+        try:
+            size = os.path.getsize(path)
+        except OSError:
+            # Missing / unreadable: the open() below produces the
+            # specific reasoned error for that case.
+            size = None
+        if size is not None and size > MAX_JSON_FILE_BYTES:
+            cfg = cls()
+            cfg.load_errors.append(
+                f"config file is too large: {path}: {size} bytes "
+                f"(max {MAX_JSON_FILE_BYTES})"
+            )
+            return cfg
         try:
             with open(path, "r", encoding="utf-8") as fh:
                 data = json.load(fh, parse_constant=_reject_json_constant)
