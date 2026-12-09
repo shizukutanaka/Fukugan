@@ -147,6 +147,61 @@ def npy_bytes(array: np.ndarray) -> bytes:
     return buffer.getvalue()
 
 
+def npy_bytes_with_declared_shape(shape_text: str) -> bytes:
+    zero_map = np.zeros((48, 64), dtype=np.float32)
+    valid_member = npy_bytes(zero_map)
+    header_size = int.from_bytes(valid_member[8:10], "little")
+    core = (
+        "{'descr': '<f4', 'fortran_order': False, 'shape': "
+        + shape_text + ", }"
+    )
+    header = (
+        core + " " * (header_size - len(core) - 1) + "\n"
+    ).encode("latin1")
+    assert len(header) == header_size
+    data_end = 10 + header_size
+    return valid_member[:10] + header + valid_member[data_end:]
+
+
+def write_declared_shape_rectification_archive(
+    path, shape_text: str, declared_file_size: int | None = None
+) -> None:
+    zero_map = np.zeros((48, 64), dtype=np.float32)
+    valid_member = npy_bytes(zero_map)
+    damaged_member = npy_bytes_with_declared_shape(shape_text)
+    with zipfile.ZipFile(
+        path, "w", compression=zipfile.ZIP_DEFLATED
+    ) as archive:
+        archive.writestr("lmapx.npy", damaged_member)
+        for key in ("lmapy", "rmapx", "rmapy"):
+            archive.writestr(f"{key}.npy", valid_member)
+
+    if declared_file_size is None:
+        return
+    data = bytearray(path.read_bytes())
+    local_header = data.find(b"PK\x03\x04")
+    central_header = data.find(b"PK\x01\x02")
+    size_bytes = declared_file_size.to_bytes(4, "little")
+    data[local_header + 22:local_header + 26] = size_bytes
+    data[central_header + 24:central_header + 28] = size_bytes
+    path.write_bytes(data)
+
+
+def block_large_allocations(monkeypatch) -> None:
+    real_ndarray = np.ndarray
+
+    def fail_large_allocation(shape, dtype=None, *args, **kwargs):
+        try:
+            elements = int(shape)
+        except (TypeError, ValueError):
+            elements = 0
+        if elements > 48 * 64:
+            raise AssertionError("large array allocation was attempted")
+        return real_ndarray(shape, dtype=dtype, *args, **kwargs)
+
+    monkeypatch.setattr(np, "ndarray", fail_large_allocation)
+
+
 def write_crc_mismatched_rectification_archive(path) -> None:
     zero_map = np.zeros((48, 64), dtype=np.float32)
     valid_member = npy_bytes(zero_map)
@@ -451,6 +506,56 @@ def test_load_calibration_rejects_damaged_rectification_member(tmp_path):
 
     rewrite_rectification_archive(tmp_path, corrupt_magic)
     with pytest.raises(ValueError, match="maps\\.npz could not be loaded"):
+        load_calibration(str(tmp_path))
+
+
+def test_load_calibration_rejects_rectification_data_length_before_allocation(
+    tmp_path, monkeypatch
+):
+    write_calibration_payload(tmp_path, calibration_payload())
+    write_declared_shape_rectification_archive(
+        tmp_path / "maps.npz", "(1000000, 64)"
+    )
+    block_large_allocations(monkeypatch)
+    with pytest.raises(ValueError, match="data length mismatch"):
+        load_calibration(str(tmp_path))
+
+
+def test_load_calibration_rejects_oversized_rectification_shape_before_allocation(
+    tmp_path, monkeypatch
+):
+    write_calibration_payload(tmp_path, calibration_payload())
+    shape_text = "(1000000, 64)"
+    declared_nbytes = 1000000 * 64 * np.dtype(np.float32).itemsize
+    header_size = int.from_bytes(
+        npy_bytes_with_declared_shape(shape_text)[8:10], "little"
+    )
+    write_declared_shape_rectification_archive(
+        tmp_path / "maps.npz", shape_text,
+        declared_file_size=10 + header_size + declared_nbytes,
+    )
+    block_large_allocations(monkeypatch)
+    with pytest.raises(ValueError, match="must have shape"):
+        load_calibration(str(tmp_path))
+
+
+def test_load_calibration_rejects_inflated_rectification_member_before_allocation(
+    tmp_path, monkeypatch
+):
+    payload = calibration_payload()
+    payload["image_size"] = [64, 1000000]
+    write_calibration_payload(tmp_path, payload)
+    shape_text = "(1000000, 64)"
+    declared_nbytes = 1000000 * 64 * np.dtype(np.float32).itemsize
+    header_size = int.from_bytes(
+        npy_bytes_with_declared_shape(shape_text)[8:10], "little"
+    )
+    write_declared_shape_rectification_archive(
+        tmp_path / "maps.npz", shape_text,
+        declared_file_size=10 + header_size + declared_nbytes,
+    )
+    block_large_allocations(monkeypatch)
+    with pytest.raises(ValueError, match="archive member declares"):
         load_calibration(str(tmp_path))
 
 

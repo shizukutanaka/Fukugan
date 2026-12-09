@@ -15,6 +15,7 @@ the application can warn instead of silently trusting it.
 from __future__ import annotations
 
 import json
+import math
 import os
 import tempfile
 import zipfile
@@ -357,17 +358,64 @@ def _calibration_error(data: dict, key: str) -> float:
 _RECTIFICATION_MAP_KEYS = ("lmapx", "lmapy", "rmapx", "rmapy")
 
 
-def _validate_rectification_member_crc(
-    maps_data: np.lib.npyio.NpzFile, key: str
+def _read_rectification_member_header(member):
+    version = np.lib.format.read_magic(member)
+    if version == (1, 0):
+        shape, fortran_order, dtype = (
+            np.lib.format.read_array_header_1_0(member)
+        )
+    elif version in ((2, 0), (3, 0)):
+        shape, fortran_order, dtype = (
+            np.lib.format.read_array_header_2_0(member)
+        )
+    else:
+        raise ValueError(
+            "we only support npy format version (1,0), (2,0), and (3,0), "
+            f"not {version}"
+        )
+    return member.tell(), shape, fortran_order, dtype
+
+
+def _validate_rectification_member(
+    maps_data: np.lib.npyio.NpzFile, key: str, expected_shape: tuple[int, int]
 ) -> None:
     names = set(maps_data.zip.namelist())
     member_name = key if key in names else f"{key}.npy"
+    info = maps_data.zip.getinfo(member_name)
     with maps_data.zip.open(member_name) as member:
-        while member.read(1024 * 1024):
-            pass
+        data_offset, shape, _, dtype = _read_rectification_member_header(member)
+        if dtype != np.dtype(np.float32):
+            raise ValueError(
+                f"rectification map '{key}' must have dtype float32, "
+                f"got {dtype}"
+            )
+        declared_nbytes = math.prod(shape) * dtype.itemsize
+        member_nbytes = info.file_size - data_offset
+        if member_nbytes != declared_nbytes:
+            raise ValueError(
+                f"rectification map '{key}' data length mismatch: "
+                f"npy header declares {declared_nbytes} bytes, "
+                f"but archive member contains {member_nbytes} bytes"
+            )
+        if shape != expected_shape:
+            raise ValueError(
+                f"rectification map '{key}' must have shape "
+                f"{expected_shape}, got {shape}"
+            )
+        read_nbytes = 0
+        while chunk := member.read(1024 * 1024):
+            read_nbytes += len(chunk)
+        if read_nbytes != member_nbytes:
+            raise ValueError(
+                f"rectification map '{key}' data length mismatch: "
+                f"archive member declares {member_nbytes} bytes, "
+                f"but streamed {read_nbytes} bytes"
+            )
 
 
-def _read_rectification_archive(path: str) -> dict[str, np.ndarray]:
+def _read_rectification_archive(
+    path: str, image_size: tuple[int, int]
+) -> dict[str, np.ndarray]:
     try:
         maps_data = np.load(path)
     except (
@@ -380,6 +428,7 @@ def _read_rectification_archive(path: str) -> dict[str, np.ndarray]:
             raise ValueError(
                 "maps.npz could not be loaded: expected an NPZ archive"
             )
+        expected_shape = (image_size[1], image_size[0])
         missing = [
             key for key in _RECTIFICATION_MAP_KEYS
             if key not in maps_data.files
@@ -391,7 +440,7 @@ def _read_rectification_archive(path: str) -> dict[str, np.ndarray]:
         arrays = {}
         for key in _RECTIFICATION_MAP_KEYS:
             try:
-                _validate_rectification_member_crc(maps_data, key)
+                _validate_rectification_member(maps_data, key, expected_shape)
                 array = maps_data[key]
             except Exception as exc:
                 raise ValueError(
@@ -489,7 +538,7 @@ def load_calibration(directory: str) -> tuple[CalibrationResult, tuple, list[str
         stereo_error=errors["stereo_error"],
     )
     map_arrays = _read_rectification_archive(
-        os.path.join(directory, "maps.npz")
+        os.path.join(directory, "maps.npz"), image_size
     )
     maps = _validate_rectification_maps(map_arrays, image_size)
     warnings: list[str] = []
