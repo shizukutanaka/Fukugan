@@ -2,7 +2,7 @@ import json
 
 import pytest
 
-from fukugan.config import CameraConfig, Config
+from fukugan.config import MAX_JSON_FILE_BYTES, CameraConfig, Config
 
 
 def two_virtual() -> Config:
@@ -381,6 +381,54 @@ def test_valid_json_file_round_trip(tmp_path):
     assert cfg.stream.rtsp_url == "rtsp://localhost:8554/fukugan"
     assert len(cfg.cameras) == 2
     assert cfg.validate() == []
+
+
+def test_oversized_json_file_reports_load_error(tmp_path):
+    # A file past the size cap must be rejected by size, with a reason,
+    # before it is read: json.load would otherwise pay ~10x the file
+    # size in memory before validation could reject anything (a 105 MB
+    # flat JSON measured ~1.1 GB RSS / ~60 s and was accepted silently).
+    path = tmp_path / "oversized.json"
+    path.write_text(
+        '{"padding": "' + "x" * MAX_JSON_FILE_BYTES + '"}',
+        encoding="utf-8",
+    )
+    assert path.stat().st_size > MAX_JSON_FILE_BYTES
+
+    cfg = Config.from_json_file(str(path))
+
+    assert any(
+        "config file is too large" in error and str(path) in error
+        for error in cfg.load_errors
+    )
+
+
+def test_json_file_at_size_cap_still_loads(tmp_path):
+    # The cap rejects strictly above MAX_JSON_FILE_BYTES; a valid file
+    # at exactly the cap loads exactly as before.
+    overhead = len('{"padding": ""}')
+    path = tmp_path / "just-under.json"
+    path.write_text(
+        '{"padding": "' + "x" * (MAX_JSON_FILE_BYTES - overhead) + '"}',
+        encoding="utf-8",
+    )
+    assert path.stat().st_size == MAX_JSON_FILE_BYTES
+
+    cfg = Config.from_json_file(str(path))
+
+    assert cfg.load_errors == []
+
+
+def test_size_cap_leaves_real_configs_room():
+    # Pin the yardstick: the shipped example config must stay far
+    # below the cap, so the cap can only ever reject files no real
+    # config resembles.
+    import os
+
+    example = os.path.join(
+        os.path.dirname(__file__), "..", "examples", "config.example.json"
+    )
+    assert os.path.getsize(example) < MAX_JSON_FILE_BYTES // 100
 
 
 def test_deeply_nested_json_file_reports_load_error(tmp_path):

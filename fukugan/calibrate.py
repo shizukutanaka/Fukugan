@@ -32,6 +32,17 @@ OPENCV_REMAP_DIMENSION_LIMIT = 32767
 # unbounded array (100000x100000 would ask for ~112 GiB).
 MAX_PATTERN_POINTS = 1_000_000
 
+# Largest calibration.json load_calibration will read. The file is
+# fixed-shape (two 3x3 matrices, two distortion vectors, R, T, three
+# error values): save_calibration writes about a kilobyte, so this
+# leaves orders of magnitude of headroom -- but json.load reads and
+# builds the whole document before any field validation can run, at
+# roughly ten times the file size in memory (measured: a 105 MB flat
+# JSON costs ~1.1 GB RSS and ~47 s), so an unbounded file is an
+# unbounded cost that never reaches the reasoned ValueError path.
+# Same value as the config file bound in config.py.
+MAX_JSON_FILE_BYTES = 1024 * 1024
+
 
 @dataclass
 class CalibrationResult:
@@ -528,9 +539,17 @@ def load_calibration(directory: str) -> tuple[CalibrationResult, tuple, list[str
     the calibration is low quality -- callers must surface it, per the
     "never fail (or trust) silently" rule.
     """
+    json_path = os.path.join(directory, "calibration.json")
+    # A missing file keeps the historical behaviour: getsize raises
+    # the same FileNotFoundError open() would have raised.
+    size = os.path.getsize(json_path)
+    if size > MAX_JSON_FILE_BYTES:
+        raise ValueError(
+            f"calibration file is too large: {size} bytes "
+            f"(max {MAX_JSON_FILE_BYTES})"
+        )
     try:
-        with open(os.path.join(directory, "calibration.json"), "r",
-                  encoding="utf-8") as fh:
+        with open(json_path, "r", encoding="utf-8") as fh:
             data = json.load(fh)
     except RecursionError as exc:
         # json.load raises RecursionError (not a ValueError) on input
