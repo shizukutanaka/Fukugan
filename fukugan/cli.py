@@ -107,10 +107,21 @@ def _run_calibrate(args: argparse.Namespace) -> int:
         return 1
     for note in notes:
         print(note)
-    save_calibration(result, args.out)
+    try:
+        save_calibration(result, args.out)
+        # The summary carries its own allow_nan=False guard: it must not
+        # depend on save_calibration having rejected non-finite values
+        # first, and a failure here is a calibration failure, not a crash.
+        summary = json.dumps(
+            {"stereo_error_px": result.stereo_error,
+             "quality_ok": result.quality_ok},
+            indent=2, allow_nan=False,
+        )
+    except ValueError as exc:
+        print(f"calibration failed: {exc}", file=sys.stderr)
+        return 1
     print(f"saved to {args.out} (baseline {result.baseline_mm:.1f} mm)")
-    print(json.dumps({"stereo_error_px": result.stereo_error,
-                      "quality_ok": result.quality_ok}, indent=2))
+    print(summary)
     return 0
 
 
