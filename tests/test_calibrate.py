@@ -2,8 +2,10 @@
 texture warped by known homographies. No real camera is involved, but
 the full OpenCV detection + calibration path runs for real."""
 
+import io
 import json
 import zipfile
+import zlib
 
 import cv2
 import numpy as np
@@ -137,6 +139,34 @@ def valid_rectification_arrays(dtype=np.float32) -> dict:
         "rmapx": zero_map.copy(),
         "rmapy": zero_map.copy(),
     }
+
+
+def npy_bytes(array: np.ndarray) -> bytes:
+    buffer = io.BytesIO()
+    np.save(buffer, array)
+    return buffer.getvalue()
+
+
+def write_crc_mismatched_rectification_archive(path) -> None:
+    zero_map = np.zeros((48, 64), dtype=np.float32)
+    valid_member = npy_bytes(zero_map)
+    damaged_member = bytearray(valid_member)
+    header_size = int.from_bytes(damaged_member[8:10], "little")
+    damaged_member[8:10] = (header_size - 1).to_bytes(2, "little")
+    with zipfile.ZipFile(
+        path, "w", compression=zipfile.ZIP_DEFLATED
+    ) as archive:
+        archive.writestr("lmapx.npy", bytes(damaged_member))
+        for key in ("lmapy", "rmapx", "rmapy"):
+            archive.writestr(f"{key}.npy", valid_member)
+
+    data = bytearray(path.read_bytes())
+    crc = zlib.crc32(valid_member).to_bytes(4, "little")
+    local_header = data.find(b"PK\x03\x04")
+    central_header = data.find(b"PK\x01\x02")
+    data[local_header + 14:local_header + 18] = crc
+    data[central_header + 16:central_header + 20] = crc
+    path.write_bytes(data)
 
 
 def test_board_object_points_shape():
@@ -424,6 +454,13 @@ def test_load_calibration_rejects_damaged_rectification_member(tmp_path):
         load_calibration(str(tmp_path))
 
 
+def test_load_calibration_rejects_crc_damaged_rectification_map(tmp_path):
+    write_calibration_payload(tmp_path, calibration_payload())
+    write_crc_mismatched_rectification_archive(tmp_path / "maps.npz")
+    with pytest.raises(ValueError, match="maps\\.npz could not be loaded"):
+        load_calibration(str(tmp_path))
+
+
 def test_load_calibration_rejects_bit_damaged_compressed_member(tmp_path):
     write_calibration_payload(tmp_path, calibration_payload())
     path = tmp_path / "maps.npz"
@@ -450,6 +487,17 @@ def test_load_calibration_rejects_unsupported_rectification_compression(tmp_path
     central_header = data.find(b"PK\x01\x02")
     data[local_header + 8:local_header + 10] = (99).to_bytes(2, "little")
     data[central_header + 10:central_header + 12] = (99).to_bytes(2, "little")
+    path.write_bytes(data)
+    with pytest.raises(ValueError, match="maps\\.npz could not be loaded"):
+        load_calibration(str(tmp_path))
+
+
+def test_load_calibration_rejects_unsupported_rectification_archive_version(tmp_path):
+    write_calibration_payload(tmp_path, calibration_payload())
+    path = tmp_path / "maps.npz"
+    data = bytearray(path.read_bytes())
+    central_header = data.find(b"PK\x01\x02")
+    data[central_header + 6:central_header + 8] = (173).to_bytes(2, "little")
     path.write_bytes(data)
     with pytest.raises(ValueError, match="maps\\.npz could not be loaded"):
         load_calibration(str(tmp_path))

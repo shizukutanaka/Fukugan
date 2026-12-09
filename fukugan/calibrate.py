@@ -357,10 +357,23 @@ def _calibration_error(data: dict, key: str) -> float:
 _RECTIFICATION_MAP_KEYS = ("lmapx", "lmapy", "rmapx", "rmapy")
 
 
+def _validate_rectification_member_crc(
+    maps_data: np.lib.npyio.NpzFile, key: str
+) -> None:
+    names = set(maps_data.zip.namelist())
+    member_name = key if key in names else f"{key}.npy"
+    with maps_data.zip.open(member_name) as member:
+        while member.read(1024 * 1024):
+            pass
+
+
 def _read_rectification_archive(path: str) -> dict[str, np.ndarray]:
     try:
         maps_data = np.load(path)
-    except (OSError, EOFError, ValueError, zipfile.BadZipFile) as exc:
+    except (
+        OSError, EOFError, NotImplementedError, ValueError,
+        zipfile.BadZipFile
+    ) as exc:
         raise ValueError(f"maps.npz could not be loaded: {exc}") from exc
     try:
         if not isinstance(maps_data, np.lib.npyio.NpzFile):
@@ -378,6 +391,7 @@ def _read_rectification_archive(path: str) -> dict[str, np.ndarray]:
         arrays = {}
         for key in _RECTIFICATION_MAP_KEYS:
             try:
+                _validate_rectification_member_crc(maps_data, key)
                 array = maps_data[key]
             except Exception as exc:
                 raise ValueError(
