@@ -298,11 +298,11 @@ class _Handler(BaseHTTPRequestHandler):
             updates = {}
             for key in ("left_x", "left_y", "right_x", "right_y"):
                 if key in body:
-                    try:
-                        updates[key] = int(body[key])
-                    except (TypeError, ValueError):
+                    value = body[key]
+                    if isinstance(value, bool) or not isinstance(value, int):
                         self._json(400, {"error": f"{key} must be an integer"})
                         return
+                    updates[key] = value
             left_x, left_y, right_x, right_y = pipeline.update_alignment(updates)
             self._json(200, {
                 "ok": True,

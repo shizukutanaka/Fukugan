@@ -194,6 +194,30 @@ def test_valid_alignment_body_is_applied(running_app):
     }
 
 
+@pytest.mark.parametrize(
+    "value_json",
+    ["1.9", "true", '"5"', "1e999", "NaN", "null", "[1]", "{}"],
+)
+def test_non_integer_alignment_values_are_rejected_without_applying(
+    running_app, value_json
+):
+    status, _ = request(
+        running_app, "POST", "/api/alignment",
+        body=json.dumps({"left_x": 3, "right_y": -2}),
+    )
+    assert status == 200
+
+    status, body = request(
+        running_app, "POST", "/api/alignment",
+        body='{"left_x": ' + value_json + ', "left_y": 9}',
+    )
+
+    assert status == 400
+    assert json.loads(body)["error"] == "left_x must be an integer"
+    align = running_app.pipeline.cfg.alignment
+    assert (align.left_x, align.left_y, align.right_x, align.right_y) == (3, 0, 0, -2)
+
+
 def test_rejected_alignment_write_does_not_partially_apply(running_app):
     status, _ = request(
         running_app, "POST", "/api/alignment",
