@@ -80,6 +80,11 @@ def calibrate_pair(
     Returns (result, notes). Raises ValueError with a reason when there
     are not enough usable pairs -- calibration must never fail silently.
     """
+    if not math.isfinite(square_mm) or square_mm <= 0:
+        raise ValueError(
+            "square_mm must be a positive finite number, "
+            f"got {square_mm}"
+        )
     if len(left_images) != len(right_images):
         raise ValueError(
             f"left/right image counts differ: {len(left_images)} vs "

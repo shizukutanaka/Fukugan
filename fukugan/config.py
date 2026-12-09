@@ -163,7 +163,7 @@ class Config:
     def from_json_file(cls, path: str) -> "Config":
         try:
             with open(path, "r", encoding="utf-8") as fh:
-                data = json.load(fh)
+                data = json.load(fh, parse_constant=_reject_json_constant)
         except FileNotFoundError:
             cfg = cls()
             cfg.load_errors.append(f"config file not found: {path}")
@@ -316,6 +316,16 @@ class Config:
             if url and "://" not in url:
                 errors.append(f"stream {name} is not a URL: {url!r}")
         return errors
+
+
+def _reject_json_constant(token: str) -> float:
+    # Python's json accepts the non-standard literals NaN, Infinity and
+    # -Infinity by default. They are not valid JSON, and a NaN that lands
+    # in a float field silently poisons every comparison it touches, so
+    # refuse the file at parse time. (Overflow literals such as 1e999 do
+    # not pass through here; they parse to inf and validate() rejects
+    # them, as the tolerance check shows.)
+    raise ValueError(f"non-finite number {token!r} is not valid JSON")
 
 
 _SCALAR_FIELDS: dict[type, dict[str, type]] = {

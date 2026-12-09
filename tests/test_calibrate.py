@@ -274,6 +274,15 @@ def test_calibrate_pair_requires_enough_pairs():
         calibrate_pair(left, right, pattern_size=PATTERN)
 
 
+@pytest.mark.parametrize(
+    "square_mm",
+    [float("nan"), float("inf"), float("-inf"), 0.0, -25.0],
+)
+def test_calibrate_pair_rejects_bad_square_mm(square_mm):
+    with pytest.raises(ValueError, match="square_mm must be a positive"):
+        calibrate_pair([], [], square_mm=square_mm)
+
+
 def test_calibrate_pair_rejects_mismatched_counts():
     left, right = make_pairs(n=3)
     with pytest.raises(ValueError, match="differ"):
