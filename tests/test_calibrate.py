@@ -438,6 +438,34 @@ def test_load_calibration_rejects_invalid_shapes_and_values(
         load_calibration(str(tmp_path))
 
 
+@pytest.mark.parametrize("image_size", [[32767, 1], [1, 32767]])
+def test_load_calibration_rejects_remap_dimension_limit(tmp_path, image_size):
+    payload = calibration_payload()
+    payload["image_size"] = image_size
+    write_calibration_payload(tmp_path, payload)
+    with pytest.raises(ValueError, match="image_size.*below 32767"):
+        load_calibration(str(tmp_path))
+
+
+@pytest.mark.parametrize("image_size", [[32766, 1], [1, 32766]])
+def test_load_calibration_accepts_largest_remap_dimension(tmp_path, image_size):
+    payload = calibration_payload()
+    payload["image_size"] = image_size
+    write_calibration_payload(tmp_path, payload)
+    shape = (image_size[1], image_size[0])
+    arrays = {
+        key: np.zeros(shape, dtype=np.float32)
+        for key in ("lmapx", "lmapy", "rmapx", "rmapy")
+    }
+    np.savez_compressed(tmp_path / "maps.npz", **arrays)
+
+    loaded, maps, warnings = load_calibration(str(tmp_path))
+
+    assert loaded.image_size == tuple(image_size)
+    assert maps[0][0].shape == shape
+    assert warnings == []
+
+
 def test_load_calibration_rejects_missing_rectification_map_key(tmp_path):
     write_calibration_payload(tmp_path, calibration_payload())
     arrays = valid_rectification_arrays()
@@ -543,10 +571,10 @@ def test_load_calibration_rejects_inflated_rectification_member_before_allocatio
     tmp_path, monkeypatch
 ):
     payload = calibration_payload()
-    payload["image_size"] = [64, 1000000]
+    payload["image_size"] = [32766, 32766]
     write_calibration_payload(tmp_path, payload)
-    shape_text = "(1000000, 64)"
-    declared_nbytes = 1000000 * 64 * np.dtype(np.float32).itemsize
+    shape_text = "(32766, 32766)"
+    declared_nbytes = 32766 * 32766 * np.dtype(np.float32).itemsize
     header_size = int.from_bytes(
         npy_bytes_with_declared_shape(shape_text)[8:10], "little"
     )
@@ -618,4 +646,20 @@ def test_pipeline_corrupt_rectification_maps_degrade_with_reason(tmp_path):
     assert pipeline._rectify_maps is None
     assert len(pipeline._calibration_warnings) == 1
     assert "could not be loaded" in pipeline._calibration_warnings[0]
+    assert "running without rectification" in pipeline._calibration_warnings[0]
+
+
+def test_pipeline_remap_dimension_limit_degrades_with_reason(tmp_path):
+    payload = calibration_payload()
+    payload["image_size"] = [32767, 1]
+    write_calibration_payload(tmp_path, payload)
+    cfg = Config.default_virtual()
+    cfg.calibration_dir = str(tmp_path)
+    pipeline = Pipeline(cfg)
+
+    pipeline._load_calibration()
+
+    assert pipeline._rectify_maps is None
+    assert len(pipeline._calibration_warnings) == 1
+    assert "below 32767" in pipeline._calibration_warnings[0]
     assert "running without rectification" in pipeline._calibration_warnings[0]

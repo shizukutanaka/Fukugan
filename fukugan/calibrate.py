@@ -25,6 +25,7 @@ import cv2
 import numpy as np
 
 QUALITY_ERROR_THRESHOLD_PX = 1.0
+OPENCV_REMAP_DIMENSION_LIMIT = 32767
 
 
 @dataclass
@@ -336,6 +337,12 @@ def _validate_image_size(value) -> tuple[int, int]:
         raise ValueError(
             "calibration field 'image_size' must contain exactly two "
             "positive integers"
+        )
+    if any(dim >= OPENCV_REMAP_DIMENSION_LIMIT for dim in value):
+        raise ValueError(
+            "calibration field 'image_size' dimensions must be below "
+            f"{OPENCV_REMAP_DIMENSION_LIMIT} for OpenCV remap, "
+            f"got {value[0]}x{value[1]}"
         )
     return tuple(value)
 
