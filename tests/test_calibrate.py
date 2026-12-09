@@ -332,7 +332,7 @@ def test_save_calibration_json_write_failure_preserves_existing_files(
     original_json = json_path.read_bytes()
     original_maps = maps_path.read_bytes()
 
-    def partial_dump(data, fh, indent=None):
+    def partial_dump(data, fh, indent=None, allow_nan=True):
         fh.write('{"image_size": [64, 48], "left_camera_matrix"')
         fh.flush()
         raise OSError("simulated disk full during json write")
@@ -380,6 +380,42 @@ def test_save_calibration_npz_write_failure_preserves_existing_files(
     assert maps_path.read_bytes() == original_maps
     loaded, _, _ = load_calibration(str(tmp_path))
     assert loaded.left_camera_matrix[0, 0] == 50.0
+    assert sorted(path.name for path in tmp_path.iterdir()) == [
+        "calibration.json", "maps.npz"
+    ]
+
+
+@pytest.mark.parametrize(
+    "field, value",
+    [
+        ("stereo_error", float("nan")),
+        ("left_error", float("inf")),
+        ("right_error", float("-inf")),
+    ],
+)
+def test_save_calibration_rejects_non_finite_values(tmp_path, field, value):
+    result = synthetic_result()
+    setattr(result, field, value)
+    with pytest.raises(ValueError, match="Out of range float values"):
+        save_calibration(result, str(tmp_path))
+    # The rejected write leaves nothing behind: no output, no temp files.
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_save_calibration_non_finite_preserves_existing_files(tmp_path):
+    save_calibration(synthetic_result(), str(tmp_path))
+    json_path = tmp_path / "calibration.json"
+    maps_path = tmp_path / "maps.npz"
+    original_json = json_path.read_bytes()
+    original_maps = maps_path.read_bytes()
+
+    replacement = synthetic_result()
+    replacement.stereo_error = float("nan")
+    with pytest.raises(ValueError, match="Out of range float values"):
+        save_calibration(replacement, str(tmp_path))
+
+    assert json_path.read_bytes() == original_json
+    assert maps_path.read_bytes() == original_maps
     assert sorted(path.name for path in tmp_path.iterdir()) == [
         "calibration.json", "maps.npz"
     ]
