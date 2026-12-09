@@ -130,7 +130,17 @@ class _Handler(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def _json(self, code: int, obj) -> None:
-        self._send(code, json.dumps(obj, ensure_ascii=False).encode("utf-8"),
+        try:
+            body = json.dumps(obj, ensure_ascii=False, allow_nan=False)
+        except ValueError:
+            # A non-finite number reached the response: fail with an error
+            # body instead of emitting NaN/Infinity tokens (invalid JSON).
+            code = 500
+            body = json.dumps(
+                {"error": "response contained a non-finite number"},
+                ensure_ascii=False,
+            )
+        self._send(code, body.encode("utf-8"),
                    "application/json; charset=utf-8")
 
     def _allowed_hosts(self) -> set[str]:

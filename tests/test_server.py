@@ -97,6 +97,28 @@ def test_cross_origin_post_is_forbidden(running_app):
     assert "error" in json.loads(body)
 
 
+def test_status_response_with_non_finite_value_is_an_error(running_app):
+    pipeline = running_app.pipeline
+    original_status = pipeline.status
+    pipeline.status = lambda: {
+        **original_status(), "probe_value": float("nan")
+    }
+    try:
+        status, body = request(running_app, "GET", "/api/status")
+    finally:
+        pipeline.status = original_status
+    # No NaN token may leak: the response is a strict-JSON 500 error body.
+    assert status == 500
+    assert b"NaN" not in body
+    parsed = json.loads(
+        body,
+        parse_constant=lambda value: (_ for _ in ()).throw(
+            ValueError(f"non-JSON constant: {value}")
+        ),
+    )
+    assert "error" in parsed
+
+
 def test_null_origin_post_is_forbidden(running_app):
     status, body = request(
         running_app, "POST", "/api/stop", headers={"Origin": "null"},

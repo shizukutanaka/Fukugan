@@ -203,7 +203,7 @@ def _write_calibration_json_temp(directory: str, data: dict) -> str:
     )
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as fh:
-            json.dump(data, fh, indent=2)
+            json.dump(data, fh, indent=2, allow_nan=False)
             fh.flush()
             os.fsync(fh.fileno())
     except Exception:
