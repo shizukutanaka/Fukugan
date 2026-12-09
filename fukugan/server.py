@@ -203,6 +203,14 @@ class _Handler(BaseHTTPRequestHandler):
             return None
         try:
             body = json.loads(raw.decode("utf-8"))
+        except RecursionError:
+            # Nesting deeper than the recursion limit fits inside the
+            # body size cap; without this clause the handler thread
+            # dies and the client gets no response at all.
+            self._json(400, {
+                "error": "request body JSON nesting is too deep",
+            })
+            return None
         except (ValueError, UnicodeDecodeError):
             self._json(400, {"error": "request body must be valid JSON"})
             return None

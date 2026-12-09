@@ -175,6 +175,20 @@ def test_malformed_alignment_json_is_rejected(running_app):
     assert "valid JSON" in json.loads(body)["error"]
 
 
+def test_deeply_nested_alignment_json_is_rejected(running_app):
+    # ~40 KB of nesting fits inside the 64 KiB body cap but exceeds the
+    # JSON parser's recursion limit; the handler must answer 400 with
+    # an error body, not die and drop the connection.
+    depth = 20000
+    body = ('{"left_x": ' + "[" * depth + "]" * depth + "}").encode()
+    assert len(body) <= 64 * 1024
+    status, response_body = request(
+        running_app, "POST", "/api/alignment", body=body,
+    )
+    assert status == 400
+    assert "error" in json.loads(response_body)
+
+
 def test_non_numeric_content_length_is_rejected(running_app):
     status, body = request(
         running_app, "POST", "/api/alignment",
