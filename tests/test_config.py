@@ -318,6 +318,44 @@ def test_malformed_json_file_reports_load_error(tmp_path):
     )
 
 
+@pytest.mark.parametrize("token", ["NaN", "Infinity", "-Infinity"])
+def test_non_finite_json_token_reports_load_error(tmp_path, token):
+    path = tmp_path / "non-finite.json"
+    path.write_text(
+        '{"cameras": [{"type": "virtual"}, {"type": "virtual"}], '
+        f'"sync": {{"tolerance_ms": {token}}}}}',
+        encoding="utf-8",
+    )
+
+    cfg = Config.from_json_file(str(path))
+    errors = cfg.validate()
+
+    assert errors
+    assert any(
+        "config file could not be parsed" in error
+        and "not valid JSON" in error
+        for error in errors
+    )
+    # The default survives: the non-finite value never lands in the config.
+    assert cfg.sync.tolerance_ms == 50.0
+
+
+def test_non_finite_json_token_in_unknown_key_reports_load_error(tmp_path):
+    path = tmp_path / "non-finite-unknown.json"
+    path.write_text(
+        '{"cameras": [{"type": "virtual"}, {"type": "virtual"}], '
+        '"unrelated": NaN}',
+        encoding="utf-8",
+    )
+
+    cfg = Config.from_json_file(str(path))
+
+    assert any(
+        "config file could not be parsed" in error
+        for error in cfg.validate()
+    )
+
+
 def test_missing_json_file_reports_load_error(tmp_path):
     path = tmp_path / "missing.json"
 
