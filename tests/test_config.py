@@ -381,3 +381,19 @@ def test_valid_json_file_round_trip(tmp_path):
     assert cfg.stream.rtsp_url == "rtsp://localhost:8554/fukugan"
     assert len(cfg.cameras) == 2
     assert cfg.validate() == []
+
+
+def test_deeply_nested_json_file_reports_load_error(tmp_path):
+    # Nesting past the parser's recursion limit must join load_errors
+    # like every other parse failure, not escape as a RecursionError
+    # traceback that kills the CLI before it can print the reasons.
+    depth = 50000
+    path = tmp_path / "nested.json"
+    path.write_text(
+        '{"cameras": ' + "[" * depth + "]" * depth + "}",
+        encoding="utf-8",
+    )
+
+    cfg = Config.from_json_file(str(path))
+
+    assert cfg.load_errors

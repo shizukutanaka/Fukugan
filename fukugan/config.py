@@ -180,6 +180,18 @@ class Config:
                 f"config file is not valid JSON: {path}: {exc}"
             )
             return cfg
+        except RecursionError:
+            # A file nested deeper than the interpreter's recursion
+            # limit makes json.load raise RecursionError, which is not
+            # a ValueError: without this clause one crafted file would
+            # crash the caller with a traceback instead of joining the
+            # load_errors list like every other parse failure.
+            cfg = cls()
+            cfg.load_errors.append(
+                f"config file could not be parsed: {path}: "
+                "JSON nesting is too deep"
+            )
+            return cfg
         except ValueError as exc:
             cfg = cls()
             cfg.load_errors.append(

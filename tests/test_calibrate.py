@@ -283,6 +283,22 @@ def test_calibrate_pair_rejects_bad_square_mm(square_mm):
         calibrate_pair([], [], square_mm=square_mm)
 
 
+@pytest.mark.parametrize(
+    "pattern_size",
+    [(0, 6), (9, 0), (-3, 6), (9,), (9.5, 6), (True, 6)],
+)
+def test_calibrate_pair_rejects_bad_pattern_size(pattern_size):
+    with pytest.raises(ValueError, match="pattern_size must contain"):
+        calibrate_pair([], [], pattern_size=pattern_size)
+
+
+def test_calibrate_pair_rejects_oversized_pattern():
+    # 100000x100000 corners would make board_object_points try to
+    # allocate ~112 GiB; it must be a reasoned ValueError instead.
+    with pytest.raises(ValueError, match="too many corners"):
+        calibrate_pair([], [], pattern_size=(100000, 100000))
+
+
 def test_calibrate_pair_rejects_mismatched_counts():
     left, right = make_pairs(n=3)
     with pytest.raises(ValueError, match="differ"):
@@ -708,3 +724,16 @@ def test_pipeline_remap_dimension_limit_degrades_with_reason(tmp_path):
     assert len(pipeline._calibration_warnings) == 1
     assert "below 32767" in pipeline._calibration_warnings[0]
     assert "running without rectification" in pipeline._calibration_warnings[0]
+
+
+def test_load_calibration_rejects_deeply_nested_json(tmp_path):
+    depth = 50000
+    directory = tmp_path / "calibration"
+    directory.mkdir()
+    (directory / "calibration.json").write_text(
+        '{"image_size": [640, 480], "left_camera_matrix": '
+        + "[" * depth + "]" * depth + "}",
+        encoding="utf-8",
+    )
+    with pytest.raises(ValueError, match="nesting is too deep"):
+        load_calibration(str(directory))

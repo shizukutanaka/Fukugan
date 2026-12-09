@@ -26,6 +26,11 @@ import numpy as np
 
 QUALITY_ERROR_THRESHOLD_PX = 1.0
 OPENCV_REMAP_DIMENSION_LIMIT = 32767
+# Upper bound on checkerboard inner corners (cols * rows). Real boards
+# have at most a few hundred corners; the bound exists so a mistaken or
+# crafted pattern size cannot make board_object_points allocate an
+# unbounded array (100000x100000 would ask for ~112 GiB).
+MAX_PATTERN_POINTS = 1_000_000
 
 
 @dataclass
@@ -84,6 +89,23 @@ def calibrate_pair(
         raise ValueError(
             "square_mm must be a positive finite number, "
             f"got {square_mm}"
+        )
+    if (
+        not isinstance(pattern_size, (list, tuple))
+        or len(pattern_size) != 2
+        or any(
+            isinstance(dim, bool) or not isinstance(dim, int) or dim <= 0
+            for dim in pattern_size
+        )
+    ):
+        raise ValueError(
+            "pattern_size must contain exactly two positive integers, "
+            f"got {pattern_size!r}"
+        )
+    if pattern_size[0] * pattern_size[1] > MAX_PATTERN_POINTS:
+        raise ValueError(
+            f"pattern_size {pattern_size[0]}x{pattern_size[1]} has too "
+            f"many corners (max {MAX_PATTERN_POINTS})"
         )
     if len(left_images) != len(right_images):
         raise ValueError(
@@ -506,9 +528,17 @@ def load_calibration(directory: str) -> tuple[CalibrationResult, tuple, list[str
     the calibration is low quality -- callers must surface it, per the
     "never fail (or trust) silently" rule.
     """
-    with open(os.path.join(directory, "calibration.json"), "r",
-              encoding="utf-8") as fh:
-        data = json.load(fh)
+    try:
+        with open(os.path.join(directory, "calibration.json"), "r",
+                  encoding="utf-8") as fh:
+            data = json.load(fh)
+    except RecursionError as exc:
+        # json.load raises RecursionError (not a ValueError) on input
+        # nested deeper than the interpreter limit; keep the loader's
+        # "ValueError with a reason" contract for this input too.
+        raise ValueError(
+            "calibration file JSON nesting is too deep"
+        ) from exc
     if not isinstance(data, dict):
         raise ValueError(
             "calibration file root must be a JSON object, got "
