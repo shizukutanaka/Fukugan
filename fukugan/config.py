@@ -353,6 +353,17 @@ class Config:
         ):
             if url and "://" not in url:
                 errors.append(f"stream {name} is not a URL: {url!r}")
+        for field_name, value in (
+            ("left_x", self.alignment.left_x),
+            ("left_y", self.alignment.left_y),
+            ("right_x", self.alignment.right_x),
+            ("right_y", self.alignment.right_y),
+        ):
+            if not (-MAX_FRAME_DIMENSION <= value <= MAX_FRAME_DIMENSION):
+                errors.append(
+                    f"alignment {field_name} out of range: {value} "
+                    f"(max -{MAX_FRAME_DIMENSION}..{MAX_FRAME_DIMENSION})"
+                )
         return errors
 
 

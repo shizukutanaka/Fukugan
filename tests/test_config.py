@@ -170,6 +170,35 @@ def test_output_dimensions_above_implementation_limit_rejected(field):
     )
 
 
+@pytest.mark.parametrize(
+    "field", ["left_x", "left_y", "right_x", "right_y"]
+)
+@pytest.mark.parametrize("value", [-(2**31), 2**31, 10**400])
+def test_alignment_offset_out_of_range_rejected(field, value):
+    data = valid_config_dict()
+    data["alignment"][field] = value
+    cfg = Config.from_dict(data)
+    errors = cfg.validate()
+    assert any(
+        f"alignment {field} out of range" in error
+        and str(value) in error
+        and str(2**31 - 1) in error
+        for error in errors
+    )
+
+
+@pytest.mark.parametrize(
+    "field", ["left_x", "left_y", "right_x", "right_y"]
+)
+@pytest.mark.parametrize("value", [-(2**31 - 1), 0, 2**31 - 1])
+def test_alignment_offset_within_range_is_valid(field, value):
+    data = valid_config_dict()
+    data["alignment"][field] = value
+    cfg = Config.from_dict(data)
+    assert getattr(cfg.alignment, field) == value
+    assert cfg.validate() == []
+
+
 def test_output_width_type_error_is_load_error_not_exception():
     data = valid_config_dict()
     data["output"]["width"] = "2560"
