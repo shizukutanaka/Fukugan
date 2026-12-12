@@ -272,6 +272,38 @@ def test_rejected_alignment_write_does_not_partially_apply(running_app):
     assert (align.left_x, align.left_y, align.right_x, align.right_y) == (1, 2, 3, 4)
 
 
+@pytest.mark.parametrize("value", [-(2**31), 2**31, 10**400])
+def test_out_of_range_alignment_values_are_rejected_without_applying(
+    running_app, value
+):
+    status, _ = request(
+        running_app, "POST", "/api/alignment",
+        body=json.dumps({"left_x": 3, "right_y": -2}),
+    )
+    assert status == 200
+
+    status, body = request(
+        running_app, "POST", "/api/alignment",
+        body=json.dumps({"left_x": value, "left_y": 9}),
+    )
+
+    assert status == 400
+    assert "left_x" in json.loads(body)["error"]
+    assert "out of range" in json.loads(body)["error"]
+    align = running_app.pipeline.cfg.alignment
+    assert (align.left_x, align.left_y, align.right_x, align.right_y) == (3, 0, 0, -2)
+
+
+@pytest.mark.parametrize("value", [-(2**31 - 1), 2**31 - 1])
+def test_boundary_alignment_values_are_applied(running_app, value):
+    status, body = request(
+        running_app, "POST", "/api/alignment",
+        body=json.dumps({"right_y": value}),
+    )
+    assert status == 200
+    assert json.loads(body)["alignment"]["right_y"] == value
+
+
 def test_stop_and_start_posts_are_serialized(running_app, monkeypatch):
     stop_loop_entered = threading.Event()
     release_stop_loop = threading.Event()

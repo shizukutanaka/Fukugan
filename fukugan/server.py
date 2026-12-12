@@ -28,7 +28,7 @@ from urllib.parse import urlparse
 
 import cv2
 
-from .config import Config
+from .config import Config, MAX_FRAME_DIMENSION
 from .pipeline import Pipeline
 
 WEBUI_PATH = os.path.join(os.path.dirname(__file__), "webui", "index.html")
@@ -319,6 +319,14 @@ class _Handler(BaseHTTPRequestHandler):
                     value = body[key]
                     if isinstance(value, bool) or not isinstance(value, int):
                         self._json(400, {"error": f"{key} must be an integer"})
+                        return
+                    if not (-MAX_FRAME_DIMENSION <= value
+                            <= MAX_FRAME_DIMENSION):
+                        self._json(400, {
+                            "error": f"{key} out of range: {value} "
+                                     f"(max -{MAX_FRAME_DIMENSION}.."
+                                     f"{MAX_FRAME_DIMENSION})",
+                        })
                         return
                     updates[key] = value
             left_x, left_y, right_x, right_y = pipeline.update_alignment(updates)
