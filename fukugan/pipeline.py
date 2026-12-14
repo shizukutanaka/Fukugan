@@ -19,7 +19,7 @@ import numpy as np
 
 from . import calibrate as calibrate_mod
 from .compose import StereoComposer
-from .config import Config
+from .config import Config, MAX_FRAME_DIMENSION
 from .encoder import EncoderChoice, build_command, select_encoder
 from .sources import SourceError, make_source
 from .sync import FrameSynchronizer
@@ -103,9 +103,27 @@ class Pipeline:
         self._started_at: float | None = None
 
     def update_alignment(self, updates: dict[str, int]) -> tuple[int, int, int, int]:
+        valid_keys = ("left_x", "left_y", "right_x", "right_y")
         with self._alignment_lock:
-            align = self.cfg.alignment
+            validated = []
             for key, value in updates.items():
+                if key not in valid_keys:
+                    raise ValueError(
+                        f"unknown alignment field {key!r} "
+                        f"(expected one of: {', '.join(valid_keys)})"
+                    )
+                if type(value) is not int:
+                    raise ValueError(
+                        f"{key} must be an integer, got {type(value).__name__}"
+                    )
+                if not (-MAX_FRAME_DIMENSION <= value <= MAX_FRAME_DIMENSION):
+                    raise ValueError(
+                        f"{key} out of range: {value} "
+                        f"(max -{MAX_FRAME_DIMENSION}..{MAX_FRAME_DIMENSION})"
+                    )
+                validated.append((key, value))
+            align = self.cfg.alignment
+            for key, value in validated:
                 setattr(align, key, value)
             return self._alignment_snapshot_locked()
 
