@@ -8,6 +8,8 @@ HLS で配信します。ヘッドセットのブラウザ/プレイヤーでそ
 そのまま立体視できます。
 
 設計の考え方は [docs/DESIGN.md](docs/DESIGN.md) にあります。
+姿勢時系列データ向けの追加評価指標（足の接触・安定性・体形の一貫性）の
+定義と入力形式は [docs/EVALUATION.md](docs/EVALUATION.md) にあります。
 
 ## 特徴
 

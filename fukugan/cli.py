@@ -2,6 +2,8 @@
 
 Usage:
     python -m fukugan [--config config.json] [--virtual] [--no-autostart]
+    python -m fukugan calibrate ...
+    python -m fukugan evaluate --input sequence.json [--output metrics.json]
 
 Without --config, a two-device-camera default is used; --virtual selects
 the built-in virtual cameras so the whole pipeline can be tried (and
@@ -16,6 +18,7 @@ import sys
 
 from .calibrate import calibrate_pair, save_calibration
 from .config import Config
+from .evaluation import evaluate_sequence, evaluation_json, load_evaluation_file
 from .server import AppServer
 
 
@@ -59,10 +62,15 @@ def main(argv: list[str] | None = None) -> int:
     cal.add_argument("--cols", type=int, default=9)
     cal.add_argument("--rows", type=int, default=6)
     cal.add_argument("--square-mm", type=float, default=25.0)
+    ev = sub.add_parser("evaluate", help="evaluate a measured pose sequence")
+    ev.add_argument("--input", required=True, help="pose-evaluation JSON file")
+    ev.add_argument("--output", help="write metrics JSON here instead of stdout")
     args = parser.parse_args(argv)
 
     if args.command == "calibrate":
         return _run_calibrate(args)
+    if args.command == "evaluate":
+        return _run_evaluate(args)
 
     cfg = build_config(args)
     errors = cfg.validate()
@@ -77,6 +85,26 @@ def main(argv: list[str] | None = None) -> int:
         if ok:
             server.start_loop()
     server.serve_forever()
+    return 0
+
+
+def _run_evaluate(args: argparse.Namespace) -> int:
+    try:
+        data = load_evaluation_file(args.input)
+        result = evaluate_sequence(data)
+        rendered = evaluation_json(result)
+    except (OSError, ValueError, RecursionError) as exc:
+        print(f"evaluation failed: {exc}", file=sys.stderr)
+        return 1
+    if args.output:
+        try:
+            with open(args.output, "w", encoding="utf-8") as handle:
+                handle.write(rendered + "\n")
+        except OSError as exc:
+            print(f"evaluation failed: could not write output: {exc}", file=sys.stderr)
+            return 1
+    else:
+        print(rendered)
     return 0
 
 

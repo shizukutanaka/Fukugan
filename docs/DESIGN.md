@@ -28,8 +28,9 @@
 | `fukugan/encoder.py` | FFmpeg コマンド構築、NVENC の実地プローブと自動フォールバック |
 | `fukugan/pipeline.py` | 全体統括。状態機械と「理由つき」の状態公開 |
 | `fukugan/server.py` | 内蔵 HTTP（UI / HLS / プレビュー / 制御 API） |
+| `fukugan/evaluation.py` | 姿勢時系列の観測指標（足接触・安定性・体形の一貫性）。推定モデルは持たず、測れない入力を明示する |
 | `fukugan/webui/index.html` | 制御 UI（単一ファイル、日英切替） |
-| `fukugan/cli.py` | 起動入口。設定ファイル読み込みとアプリ起動 |
+| `fukugan/cli.py` | 起動入口。設定ファイル読み込みとアプリ起動、較正・評価コマンド |
 
 ## 3. 入力源の抽象
 
