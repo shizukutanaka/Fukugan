@@ -11,6 +11,7 @@ import cv2
 import numpy as np
 import pytest
 
+import fukugan.pipeline as pipeline_mod
 from fukugan.calibrate import (
     MAX_JSON_FILE_BYTES,
     CalibrationResult,
@@ -21,7 +22,9 @@ from fukugan.calibrate import (
     rectification_maps,
     save_calibration,
 )
+from fukugan.compose import StereoComposer
 from fukugan.config import Config
+from fukugan.encoder import EncoderChoice
 from fukugan.pipeline import Pipeline
 
 PATTERN = (9, 6)  # inner corners
@@ -725,6 +728,180 @@ def test_pipeline_remap_dimension_limit_degrades_with_reason(tmp_path):
     assert len(pipeline._calibration_warnings) == 1
     assert "below 32767" in pipeline._calibration_warnings[0]
     assert "running without rectification" in pipeline._calibration_warnings[0]
+
+
+def write_identity_rectification_archive(
+    directory, *, shift_x: float = 0.0
+) -> None:
+    height, width = 48, 64
+    y, x = np.mgrid[0:height, 0:width].astype(np.float32)
+    mapx = np.clip(x + shift_x, 0, width - 1).astype(np.float32)
+    arrays = {
+        "lmapx": mapx,
+        "lmapy": y.copy(),
+        "rmapx": mapx.copy(),
+        "rmapy": y.copy(),
+    }
+    np.savez_compressed(directory / "maps.npz", **arrays)
+
+
+def calibration_pipeline(directory) -> Pipeline:
+    cfg = Config.default_virtual()
+    cfg.calibration_dir = str(directory)
+    pipeline = Pipeline(cfg)
+    pipeline._load_calibration()
+    return pipeline
+
+
+def assert_calibration_rejected_before_compose(pipeline, expected: str) -> None:
+    assert pipeline._rectify_maps is None
+    assert len(pipeline._calibration_warnings) == 1
+    warning = pipeline._calibration_warnings[0]
+    assert expected in warning
+    assert "calibration could not be loaded" in warning
+    assert "running without rectification" in warning
+
+
+def corrupt_left_camera_matrix_nan(payload, arrays) -> None:
+    payload["left_camera_matrix"][0][0] = float("nan")
+
+
+def corrupt_left_camera_matrix_shape(payload, arrays) -> None:
+    payload["left_camera_matrix"] = [[1.0]]
+
+
+def corrupt_rotation_missing(payload, arrays) -> None:
+    payload.pop("rotation")
+
+
+def corrupt_left_map_nan(payload, arrays) -> None:
+    arrays["lmapx"][0, 0] = np.nan
+
+
+def corrupt_left_map_shape(payload, arrays) -> None:
+    arrays["lmapx"] = arrays["lmapx"][:, :32].copy()
+
+
+def corrupt_right_map_missing(payload, arrays) -> None:
+    arrays.pop("rmapy")
+
+
+@pytest.mark.parametrize(
+    "corrupt, expected",
+    [
+        (corrupt_left_camera_matrix_nan, "left_camera_matrix"),
+        (corrupt_left_camera_matrix_shape, "left_camera_matrix"),
+        (corrupt_rotation_missing, "rotation"),
+        (corrupt_left_map_nan, "lmapx"),
+        (corrupt_left_map_shape, "lmapx"),
+        (corrupt_right_map_missing, "rmapy"),
+    ],
+)
+def test_pipeline_rejects_broken_calibration_before_compose(
+    tmp_path, corrupt, expected
+):
+    payload = calibration_payload()
+    arrays = valid_rectification_arrays()
+    corrupt(payload, arrays)
+    write_calibration_payload(tmp_path, payload)
+    np.savez_compressed(tmp_path / "maps.npz", **arrays)
+
+    pipeline = calibration_pipeline(tmp_path)
+
+    assert_calibration_rejected_before_compose(pipeline, expected)
+
+
+def test_pipeline_rejects_missing_rectification_archive_before_compose(tmp_path):
+    write_calibration_payload(tmp_path, calibration_payload())
+    (tmp_path / "maps.npz").unlink()
+
+    pipeline = calibration_pipeline(tmp_path)
+
+    assert_calibration_rejected_before_compose(pipeline, "maps.npz")
+
+
+def test_pipeline_loaded_calibration_maps_reach_the_composer(tmp_path):
+    write_calibration_payload(tmp_path, calibration_payload())
+    write_identity_rectification_archive(tmp_path, shift_x=1.0)
+
+    pipeline = calibration_pipeline(tmp_path)
+
+    assert pipeline._calibration_warnings == []
+    assert pipeline._rectify_maps is not None
+    composer = StereoComposer(
+        128, 48, rectify_maps=pipeline._rectify_maps
+    )
+    left = np.zeros((48, 64, 3), dtype=np.uint8)
+    right = np.zeros((48, 64, 3), dtype=np.uint8)
+    left[24, 32] = (255, 255, 255)
+    right[24, 32] = (255, 255, 255)
+
+    frame, reasons = composer.compose_with_fallback([left, right], (0, 1), 0)
+
+    assert reasons == []
+    assert frame is not None
+    assert frame[24, 31, 0] == 255
+    assert frame[24, 32, 0] == 0
+    assert frame[24, 64 + 31, 0] == 255
+    assert frame[24, 64 + 32, 0] == 0
+
+
+def test_pipeline_start_surfaces_rejected_calibration_reason(
+    tmp_path, monkeypatch
+):
+    write_calibration_payload(tmp_path, calibration_payload())
+    arrays = valid_rectification_arrays()
+    arrays["lmapx"][0, 0] = np.nan
+    np.savez_compressed(tmp_path / "maps.npz", **arrays)
+    cfg = Config.default_virtual()
+    cfg.calibration_dir = str(tmp_path)
+    monkeypatch.setattr(
+        pipeline_mod,
+        "select_encoder",
+        lambda preference, preset: EncoderChoice("libx264", False, "test"),
+    )
+    monkeypatch.setattr(Pipeline, "_start_ffmpeg", lambda self: None)
+    pipeline = Pipeline(cfg)
+
+    try:
+        ok, message = pipeline.start()
+
+        assert ok, message
+        assert pipeline._rectify_maps is None
+        status = pipeline.status()
+        assert status["state"] == "running"
+        assert any(
+            "calibration could not be loaded" in reason
+            and "lmapx" in reason
+            and "running without rectification" in reason
+            for reason in status["reasons"]
+        )
+    finally:
+        pipeline.stop()
+
+
+def test_pipeline_loaded_calibration_size_mismatch_is_reported_at_compose(
+    tmp_path,
+):
+    write_calibration_payload(tmp_path, calibration_payload())
+    write_identity_rectification_archive(tmp_path)
+    pipeline = calibration_pipeline(tmp_path)
+    assert pipeline._rectify_maps is not None
+    composer = StereoComposer(
+        128, 48, rectify_maps=pipeline._rectify_maps
+    )
+    left = np.zeros((24, 32, 3), dtype=np.uint8)
+    right = np.zeros((24, 32, 3), dtype=np.uint8)
+
+    frame, reasons = composer.compose_with_fallback([left, right], (0, 1), 0)
+
+    assert frame is not None
+    assert any(
+        "rectification not applied" in reason
+        and "32x24" in reason
+        and "64x48" in reason
+        for reason in reasons
+    )
 
 
 def test_load_calibration_rejects_deeply_nested_json(tmp_path):
