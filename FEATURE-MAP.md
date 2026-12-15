@@ -108,7 +108,7 @@
 ## 4. 確かめ方
 
 - テスト全走: `python -m pytest tests/ -q`
-  （2026-12-15 実測: 289 passed。内訳は単体＋姿勢評価＋ `test_e2e_virtual.py` の E2E）
+  （2026-12-15 実測: 320 passed。内訳は単体＋姿勢評価＋ `test_e2e_virtual.py` の E2E）
 - 識別子の実在: この地図の識別子は `grep -rn "<識別子>" fukugan/` で定義行が引ける。
   UI の要素 id は `fukugan/webui/index.html` の `id="..."` と一致する。
 - 定数の再測定: 上限表の各行は「定義場所」の定数を grep で引けば現行値を数え直せる。

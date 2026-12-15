@@ -313,8 +313,17 @@ class _Handler(BaseHTTPRequestHandler):
             body = self._read_json_body()
             if body is None:
                 return
+            valid_keys = ("left_x", "left_y", "right_x", "right_y")
+            unknown_keys = [key for key in body if key not in valid_keys]
+            if unknown_keys:
+                key = unknown_keys[0]
+                self._json(400, {
+                    "error": f"unknown alignment field {key!r} "
+                             f"(expected one of: {', '.join(valid_keys)})",
+                })
+                return
             updates = {}
-            for key in ("left_x", "left_y", "right_x", "right_y"):
+            for key in valid_keys:
                 if key in body:
                     value = body[key]
                     if isinstance(value, bool) or not isinstance(value, int):
