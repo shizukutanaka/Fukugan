@@ -4,9 +4,10 @@ import time
 from collections import deque
 
 import numpy as np
+import pytest
 
 import fukugan.pipeline as pipeline_mod
-from fukugan.config import CameraConfig, Config
+from fukugan.config import CameraConfig, Config, MAX_FRAME_DIMENSION
 from fukugan.encoder import EncoderChoice
 from fukugan.pipeline import HlsOutputMonitor, Pipeline
 from fukugan.sync import FrameSynchronizer
@@ -15,6 +16,99 @@ from fukugan.sync import FrameSynchronizer
 def write_playlist(path, body: str, stamp_ns: int) -> None:
     path.write_text(body, encoding="utf-8")
     os.utime(path, ns=(stamp_ns, stamp_ns))
+
+
+def test_update_alignment_empty_update_is_a_noop():
+    pipeline = Pipeline(Config.default_virtual())
+
+    assert pipeline.update_alignment({}) == (0, 0, 0, 0)
+    assert pipeline.alignment_snapshot() == (0, 0, 0, 0)
+
+
+def test_update_alignment_applies_valid_values():
+    pipeline = Pipeline(Config.default_virtual())
+
+    assert pipeline.update_alignment({
+        "left_x": 3,
+        "left_y": -2,
+        "right_x": 7,
+        "right_y": -5,
+    }) == (3, -2, 7, -5)
+    assert pipeline.alignment_snapshot() == (3, -2, 7, -5)
+
+
+@pytest.mark.parametrize("value", [1.9, True, "5"])
+def test_update_alignment_rejects_non_exact_integer_values(value):
+    pipeline = Pipeline(Config.default_virtual())
+
+    with pytest.raises(ValueError) as excinfo:
+        pipeline.update_alignment({"left_x": value})
+
+    message = str(excinfo.value)
+    assert "left_x" in message
+    assert type(value).__name__ in message
+    assert "integer" in message
+    assert pipeline.alignment_snapshot() == (0, 0, 0, 0)
+    assert pipeline.cfg.validate() == []
+
+
+def test_update_alignment_rejects_unknown_keys_without_applying():
+    pipeline = Pipeline(Config.default_virtual())
+
+    with pytest.raises(ValueError) as excinfo:
+        pipeline.update_alignment({"left_x": 3, "bogus": 1})
+
+    assert "bogus" in str(excinfo.value)
+    assert pipeline.alignment_snapshot() == (0, 0, 0, 0)
+    assert not hasattr(pipeline.cfg.alignment, "bogus")
+    assert pipeline.cfg.validate() == []
+
+
+@pytest.mark.parametrize(
+    "value", [-(MAX_FRAME_DIMENSION + 1), MAX_FRAME_DIMENSION + 1, 10**400]
+)
+def test_update_alignment_rejects_out_of_range_values(value):
+    pipeline = Pipeline(Config.default_virtual())
+
+    with pytest.raises(ValueError) as excinfo:
+        pipeline.update_alignment({"right_y": value})
+
+    message = str(excinfo.value)
+    assert "right_y" in message
+    assert str(value) in message
+    assert str(MAX_FRAME_DIMENSION) in message
+    assert "out of range" in message
+    assert pipeline.alignment_snapshot() == (0, 0, 0, 0)
+    assert pipeline.cfg.validate() == []
+
+
+def test_update_alignment_rejected_mixed_update_is_atomic():
+    pipeline = Pipeline(Config.default_virtual())
+    pipeline.update_alignment({
+        "left_x": 1,
+        "left_y": 2,
+        "right_x": 3,
+        "right_y": 4,
+    })
+
+    with pytest.raises(ValueError):
+        pipeline.update_alignment({
+            "left_x": 10,
+            "left_y": 20,
+            "right_x": 30,
+            "right_y": "40",
+        })
+
+    assert pipeline.alignment_snapshot() == (1, 2, 3, 4)
+    assert pipeline.cfg.validate() == []
+
+
+@pytest.mark.parametrize("value", [-MAX_FRAME_DIMENSION, MAX_FRAME_DIMENSION])
+def test_update_alignment_accepts_boundary_values(value):
+    pipeline = Pipeline(Config.default_virtual())
+
+    assert pipeline.update_alignment({"right_y": value}) == (0, 0, 0, value)
+    assert pipeline.cfg.validate() == []
 
 
 def test_missing_playlist_is_accepted_only_during_startup_grace(tmp_path):
