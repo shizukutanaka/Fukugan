@@ -11,6 +11,11 @@ from __future__ import annotations
 import cv2
 import numpy as np
 
+from .calibrate import (
+    OPENCV_REMAP_COORDINATE_LIMIT,
+    OPENCV_REMAP_DIMENSION_LIMIT,
+)
+
 
 def frame_format_problem(frame: np.ndarray) -> str | None:
     """Return why a frame cannot become BGR24, or None when it can."""
@@ -56,6 +61,83 @@ def translate(frame: np.ndarray, dx: int, dy: int) -> np.ndarray:
                           borderValue=(0, 0, 0))
 
 
+def _validate_rectification_maps(rectify_maps) -> None:
+    """Enforce the calibration map contract at the compose boundary.
+
+    The calibration loader is the normal entrance, but StereoComposer is the
+    last boundary before OpenCV consumes the arrays. Checking here prevents a
+    direct in-memory handoff from bypassing the loader's representation
+    limits.
+    """
+    if not isinstance(rectify_maps, (tuple, list)) or len(rectify_maps) != 2:
+        raise ValueError(
+            "rectify_maps must contain exactly two eyes "
+            "(left and right)"
+        )
+    eye_shapes = []
+    for eye, eye_maps in enumerate(rectify_maps):
+        if not isinstance(eye_maps, (tuple, list)) or len(eye_maps) != 2:
+            raise ValueError(
+                f"rectification maps for eye {eye} must contain exactly "
+                "x/y arrays"
+            )
+        names = ("lmapx", "lmapy") if eye == 0 else ("rmapx", "rmapy")
+        pair_shapes = []
+        for key, array in zip(names, eye_maps):
+            if not isinstance(array, np.ndarray):
+                raise ValueError(
+                    f"rectification map '{key}' must be a NumPy array, "
+                    f"got {type(array).__name__}"
+                )
+            if array.dtype != np.dtype(np.float32):
+                raise ValueError(
+                    f"rectification map '{key}' must have dtype float32, "
+                    f"got {array.dtype}"
+                )
+            if array.ndim != 2 or 0 in array.shape:
+                raise ValueError(
+                    f"rectification map '{key}' must be a non-empty 2D "
+                    f"array, got shape {array.shape}"
+                )
+            if any(
+                dim >= OPENCV_REMAP_DIMENSION_LIMIT for dim in array.shape
+            ):
+                raise ValueError(
+                    f"rectification map '{key}' dimensions must be below "
+                    f"{OPENCV_REMAP_DIMENSION_LIMIT} for OpenCV remap, "
+                    f"got {array.shape[1]}x{array.shape[0]}"
+                )
+            if not np.all(np.isfinite(array)):
+                raise ValueError(
+                    f"rectification map '{key}' contains NaN or infinite "
+                    "values"
+                )
+            minimum = float(np.min(array))
+            maximum = float(np.max(array))
+            if (
+                minimum < -OPENCV_REMAP_COORDINATE_LIMIT
+                or maximum > OPENCV_REMAP_COORDINATE_LIMIT
+            ):
+                raise ValueError(
+                    f"rectification map '{key}' has coordinates outside "
+                    f"±{OPENCV_REMAP_COORDINATE_LIMIT} px "
+                    f"(observed range {minimum}..{maximum}); OpenCV remap "
+                    "cannot represent them"
+                )
+            pair_shapes.append(array.shape)
+        if pair_shapes[0] != pair_shapes[1]:
+            raise ValueError(
+                f"rectification map '{names[0]}' must have the same shape "
+                f"as '{names[1]}', got {pair_shapes[0]} vs {pair_shapes[1]}"
+            )
+        eye_shapes.append(pair_shapes[0])
+    if eye_shapes[0] != eye_shapes[1]:
+        raise ValueError(
+            "left and right rectification maps must have the same shape, "
+            f"got {eye_shapes[0]} vs {eye_shapes[1]}"
+        )
+
+
 class StereoComposer:
     def __init__(
         self,
@@ -69,6 +151,8 @@ class StereoComposer:
     ):
         if output_width % 2 != 0:
             raise ValueError("output width must be even for side-by-side")
+        if rectify_maps is not None:
+            _validate_rectification_maps(rectify_maps)
         self.out_w = output_width
         self.out_h = output_height
         self.eye_w = output_width // 2

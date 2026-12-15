@@ -79,10 +79,10 @@
   <section class="card">
     <h2 data-i18n="alignment">手動位置合わせ（ピクセル）</h2>
     <div class="row">
-      <label><span data-i18n="left_x">左 X</span><input type="number" id="left_x" value="0"></label>
-      <label><span data-i18n="left_y">左 Y</span><input type="number" id="left_y" value="0"></label>
-      <label><span data-i18n="right_x">右 X</span><input type="number" id="right_x" value="0"></label>
-      <label><span data-i18n="right_y">右 Y</span><input type="number" id="right_y" value="0"></label>
+      <label><span data-i18n="left_x">左 X</span><input type="number" id="left_x" value="0" min="-2147483647" max="2147483647" step="1"></label>
+      <label><span data-i18n="left_y">左 Y</span><input type="number" id="left_y" value="0" min="-2147483647" max="2147483647" step="1"></label>
+      <label><span data-i18n="right_x">右 X</span><input type="number" id="right_x" value="0" min="-2147483647" max="2147483647" step="1"></label>
+      <label><span data-i18n="right_y">右 Y</span><input type="number" id="right_y" value="0" min="-2147483647" max="2147483647" step="1"></label>
       <button id="alignBtn" class="secondary" type="button" data-i18n="apply">適用</button>
     </div>
     <p class="muted" data-i18n="align_note">適用は次回の配信開始時に反映されます。縦方向のずれを先に消すのがコツです。</p>
@@ -107,6 +107,8 @@ const I18N = {
     role_left: "左眼", role_right: "右眼", role_center: "中央（同期基準）", role_spare: "予備",
     detected: "検出されたデバイス番号: ", frames: "合成フレーム数",
     encoder: "エンコーダ", uptime: "稼働秒数", applied: "保存しました（次回開始時に反映）",
+    invalid_alignment: "整数で −2147483647〜2147483647 の範囲にしてください",
+    apply_failed: "適用できませんでした",
   },
   en: {
     tagline: "Stereo capture from multiple webcams, streamed to VR",
@@ -124,10 +126,25 @@ const I18N = {
     role_left: "Left eye", role_right: "Right eye", role_center: "Center (sync reference)", role_spare: "Spare",
     detected: "Detected device indices: ", frames: "frames composed",
     encoder: "encoder", uptime: "uptime (s)", applied: "Saved (applies on next start)",
+    invalid_alignment: "Use integers from -2147483647 through 2147483647",
+    apply_failed: "Could not apply the alignment",
   },
 };
 let lang = localStorage.getItem("fukugan-lang") || "ja";
 let pair = [0, 1], reference = 0;
+const ALIGNMENT_KEYS = ["left_x", "left_y", "right_x", "right_y"];
+const ALIGNMENT_MIN = -2147483647;
+const ALIGNMENT_MAX = 2147483647;
+let alignmentInitialized = false;
+
+function initializeAlignmentInputs(alignment) {
+  if (alignmentInitialized || !alignment) return;
+  ALIGNMENT_KEYS.forEach(k => {
+    document.getElementById(k).value =
+      Number.isInteger(alignment[k]) ? String(alignment[k]) : "";
+  });
+  alignmentInitialized = true;
+}
 
 function applyLang() {
   document.documentElement.lang = lang;
@@ -174,6 +191,7 @@ async function refresh() {
     stateEl.textContent = st.state;
     stateEl.className = "state " + st.state;
     pair = st.pair; reference = st.reference;
+    initializeAlignmentInputs(st.alignment);
     document.getElementById("hlsUrl").textContent =
       (st.headset_urls || []).join("  ") || I18N[lang].hls_local_only;
     document.getElementById("encoderText").textContent = st.encoder
@@ -207,14 +225,32 @@ document.getElementById("stopBtn").addEventListener("click", async () => {
 });
 document.getElementById("alignBtn").addEventListener("click", async () => {
   const body = {};
-  ["left_x", "left_y", "right_x", "right_y"].forEach(k => {
-    body[k] = parseInt(document.getElementById(k).value || "0", 10);
+  let invalid = false;
+  ALIGNMENT_KEYS.forEach(k => {
+    const raw = document.getElementById(k).value.trim();
+    const value = raw === "" ? 0 : Number(raw);
+    if (!Number.isInteger(value) || value < ALIGNMENT_MIN || value > ALIGNMENT_MAX) {
+      invalid = true;
+    }
+    body[k] = value;
   });
-  const res = await fetch("/api/alignment", {
-    method: "POST", headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(body),
-  });
-  if (res.ok) document.getElementById("alignMsg").textContent = I18N[lang].applied;
+  const msg = document.getElementById("alignMsg");
+  if (invalid) {
+    msg.textContent = I18N[lang].invalid_alignment;
+    return;
+  }
+  try {
+    const res = await fetch("/api/alignment", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    const payload = await res.json().catch(() => ({}));
+    msg.textContent = res.ok
+      ? I18N[lang].applied
+      : (payload.error || I18N[lang].apply_failed);
+  } catch (e) {
+    msg.textContent = I18N[lang].apply_failed;
+  }
 });
 
 applyLang();
