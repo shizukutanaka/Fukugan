@@ -16,6 +16,7 @@
 | bind 上書き | `--host` / `--port` | `cfg.server.host` / `cfg.server.port` | 設定ファイルより CLI が優先 |
 | 自動開始を止める | `--no-autostart` | `AppServer.serve_forever()` のみ実行 | UI から `/api/start` で開始する |
 | ステレオ較正 | `calibrate` サブコマンド | `_run_calibrate()`、`calibrate_pair()`、`save_calibration()` | `--left`/`--right`（必須、複数可）、`--out`（必須）、`--cols` 既定 9、`--rows` 既定 6、`--square-mm` 既定 25.0。失敗時は終了コード 1（計算失敗）/ 2（画像が読めない） |
+| 姿勢系列の評価 | `evaluate` サブコマンド | `_run_evaluate()`、`evaluate_sequence()` | `--input`（必須）、`--output`（任意）。出力には足接触・安定性・体形の一貫性の3指標が入り、測れない指標は `unmeasurable` と理由になる。失敗時は終了コード 1 |
 
 ### 1.2 内蔵 HTTP（`fukugan/server.py`、ハンドラ `_Handler`）
 
@@ -56,6 +57,7 @@
 | `fukugan/calibrate.py` | `calibrate_pair()`、`save_calibration()`、`load_calibration()`、`rectification_maps()`、`CalibrationResult.quality_ok`、`find_board()` | チェッカーボード較正。保存物は `calibration.json` ＋ `maps.npz` |
 | `fukugan/encoder.py` | `probe_nvenc()`、`select_encoder()`、`build_command()`、`encoder_args()`、`EncoderChoice`、`NVENC_PRESET_MAP` | FFmpeg コマンド構築と NVENC 実地プローブ（1 フレーム実符号化） |
 | `fukugan/pipeline.py` | `Pipeline`（`start()`/`stop()`/`run_forever()`/`status()`/`update_alignment()`/`preview_jpeg()`）、`HlsOutputMonitor` | 全体統括と状態機械 |
+| `fukugan/evaluation.py` | `evaluate_sequence()`、`foot_contact_correctness()`、`stability_margin()`、`body_shape_consistency()`、`load_evaluation_file()` | 姿勢時系列の3観測指標。計算不能を `unmeasurable` で明示し、合否は出さない |
 | `fukugan/server.py` | `AppServer`、`lan_address()`、`headset_urls()`、`allowed_hosts()` | 内蔵 HTTP とパイプライン実行スレッドの所有 |
 
 ## 2. 核の流れ（最初の成功まで）
@@ -84,6 +86,7 @@
 | 位置合わせオフセットの範囲 | −(2^31 − 1) 〜 2^31 − 1 | `MAX_FRAME_DIMENSION`（`config.py`、`server.py`） | 設定ファイル経由と `/api/alignment` 経由の両入口で同じ範囲 |
 | 設定ファイルのサイズ上限 | 1 MiB（1,024 × 1,024 バイト） | `MAX_JSON_FILE_BYTES`（`config.py`） | 超過は読み込みエラーとして理由つきで返る |
 | 較正ファイルのサイズ上限 | 1 MiB | `MAX_JSON_FILE_BYTES`（`calibrate.py`） | `calibration.json` 読み込み側 |
+| 姿勢評価ファイルのサイズ上限 | 1 MiB | `MAX_EVALUATION_FILE_BYTES`（`evaluation.py`） | `evaluate --input` の読み込み側 |
 | HTTP JSON body 上限 | 64 KiB（65,536 バイト） | `MAX_JSON_BODY_BYTES`（`server.py`） | 超過は 400 |
 | カメラ台数 | 最低 2 台（上限の定数はなし） | `Config.validate()` | 主ペアは最外の 2 台、中央（`reference_index()` = 台数 // 2）が同期基準 |
 | カメラ fps 範囲 | 1〜240 | `Config.validate()` | 出力 fps も同じ範囲 |
@@ -105,7 +108,7 @@
 ## 4. 確かめ方
 
 - テスト全走: `python -m pytest tests/ -q`
-  （2026-12-12 実測: 264 passed。内訳は単体＋ `test_e2e_virtual.py` の E2E）
+  （2026-12-15 実測: 289 passed。内訳は単体＋姿勢評価＋ `test_e2e_virtual.py` の E2E）
 - 識別子の実在: この地図の識別子は `grep -rn "<識別子>" fukugan/` で定義行が引ける。
   UI の要素 id は `fukugan/webui/index.html` の `id="..."` と一致する。
 - 定数の再測定: 上限表の各行は「定義場所」の定数を grep で引けば現行値を数え直せる。
