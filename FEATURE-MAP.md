@@ -100,6 +100,7 @@
 | 較正の品質しきい値 | ステレオ再投影誤差 1.0 px | `QUALITY_ERROR_THRESHOLD_PX`（`calibrate.py`） | 超過しても読み込むが「質が低い」警告つき |
 | 較正パターンの点数上限 | 1,000,000 点 | `MAX_PATTERN_POINTS`（`calibrate.py`） | |
 | 平行化マップの寸法上限 | 32,767 | `OPENCV_REMAP_DIMENSION_LIMIT`（`calibrate.py`） | |
+| 平行化マップ座標の範囲 | −32,767 〜 32,767 px | `OPENCV_REMAP_COORDINATE_LIMIT`（`calibrate.py`） | OpenCV の固定小数点座標として表現できない値は読み込み拒否 |
 | NVENC プローブの制限時間 | 20.0 秒 | `probe_nvenc()` の `timeout` 既定値（`encoder.py`） | |
 | デバイス検出の走査範囲 | 番号 0〜9 | `list_device_cameras(max_index=10)`（`server.py`） | `/api/cameras` の `detected_devices` |
 | 仮想カメラのフレーム番号帯 | 24 ビット | `BARCODE_BITS`（`sources.py`） | E2E の前進確認に使う |

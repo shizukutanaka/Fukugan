@@ -589,6 +589,33 @@ def test_load_calibration_rejects_non_finite_rectification_maps(tmp_path):
         load_calibration(str(tmp_path))
 
 
+@pytest.mark.parametrize("value", [32768.0, -32768.0, 1.0e20])
+def test_load_calibration_rejects_unrepresentable_rectification_coordinate(
+    tmp_path, value
+):
+    write_calibration_payload(tmp_path, calibration_payload())
+    arrays = valid_rectification_arrays()
+    arrays["lmapx"][0, 0] = value
+    np.savez_compressed(tmp_path / "maps.npz", **arrays)
+    with pytest.raises(ValueError, match="lmapx.*coordinates outside"):
+        load_calibration(str(tmp_path))
+
+
+@pytest.mark.parametrize("value", [-32767.0, 32767.0])
+def test_load_calibration_accepts_representable_rectification_coordinate(
+    tmp_path, value
+):
+    write_calibration_payload(tmp_path, calibration_payload())
+    arrays = valid_rectification_arrays()
+    arrays["lmapx"][0, 0] = value
+    np.savez_compressed(tmp_path / "maps.npz", **arrays)
+
+    _, maps, warnings = load_calibration(str(tmp_path))
+
+    assert warnings == []
+    assert maps[0][0][0, 0] == np.float32(value)
+
+
 def test_load_calibration_rejects_damaged_rectification_member(tmp_path):
     write_calibration_payload(tmp_path, calibration_payload())
 
@@ -782,6 +809,10 @@ def corrupt_left_map_shape(payload, arrays) -> None:
     arrays["lmapx"] = arrays["lmapx"][:, :32].copy()
 
 
+def corrupt_left_map_extreme(payload, arrays) -> None:
+    arrays["lmapx"][0, 0] = 1.0e20
+
+
 def corrupt_right_map_missing(payload, arrays) -> None:
     arrays.pop("rmapy")
 
@@ -794,6 +825,7 @@ def corrupt_right_map_missing(payload, arrays) -> None:
         (corrupt_rotation_missing, "rotation"),
         (corrupt_left_map_nan, "lmapx"),
         (corrupt_left_map_shape, "lmapx"),
+        (corrupt_left_map_extreme, "coordinates outside"),
         (corrupt_right_map_missing, "rmapy"),
     ],
 )

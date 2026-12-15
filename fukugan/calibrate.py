@@ -26,6 +26,11 @@ import numpy as np
 
 QUALITY_ERROR_THRESHOLD_PX = 1.0
 OPENCV_REMAP_DIMENSION_LIMIT = 32767
+# cv2.remap quantizes floating-point coordinates onto a fixed-point grid
+# whose integer coordinate is stored in a signed 16-bit lane. Values past
+# the symmetric limit below therefore cannot address the source location
+# they name; OpenCV saturates them and emits border pixels instead.
+OPENCV_REMAP_COORDINATE_LIMIT = 32767
 # Upper bound on checkerboard inner corners (cols * rows). Real boards
 # have at most a few hundred corners; the bound exists so a mistaken or
 # crafted pattern size cannot make board_object_points allocate an
@@ -525,6 +530,18 @@ def _validate_rectification_maps(
         if not np.all(np.isfinite(array)):
             raise ValueError(
                 f"rectification map '{key}' contains NaN or infinite values"
+            )
+        minimum = float(np.min(array))
+        maximum = float(np.max(array))
+        if (
+            minimum < -OPENCV_REMAP_COORDINATE_LIMIT
+            or maximum > OPENCV_REMAP_COORDINATE_LIMIT
+        ):
+            raise ValueError(
+                f"rectification map '{key}' has coordinates outside "
+                f"±{OPENCV_REMAP_COORDINATE_LIMIT} px "
+                f"(observed range {minimum}..{maximum}); OpenCV remap "
+                "cannot represent them"
             )
     return (
         (arrays["lmapx"], arrays["lmapy"]),
