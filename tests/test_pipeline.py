@@ -111,6 +111,41 @@ def test_update_alignment_accepts_boundary_values(value):
     assert pipeline.cfg.validate() == []
 
 
+def test_alignment_snapshot_is_an_immutable_read_only_view():
+    pipeline = Pipeline(Config.default_virtual())
+
+    snapshot = pipeline.alignment_snapshot()
+
+    # This read surface is intentionally passive: it exposes a value tuple,
+    # not a mutable handle into AlignmentConfig. Runtime writes go through
+    # update_alignment(); direct dataclass edits remain passive data and are
+    # checked by Config.validate() before pipeline start.
+    assert type(snapshot) is tuple
+    with pytest.raises(TypeError):
+        snapshot[0] = 9
+    assert pipeline.alignment_snapshot() == (0, 0, 0, 0)
+
+
+def test_direct_alignment_mutation_is_passive_until_startup_validation():
+    pipeline = Pipeline(Config.default_virtual())
+    pipeline.cfg.alignment.left_x = "9"
+
+    # AlignmentConfig is deliberately a mutable passive data holder rather
+    # than a validating write API. Mutation can therefore exist in memory,
+    # but the startup boundary must reject it with reasons instead of
+    # consuming it or raising a bare TypeError.
+    assert pipeline.alignment_snapshot() == ("9", 0, 0, 0)
+    errors = pipeline.cfg.validate()
+    assert any(
+        "alignment left_x must be an integer" in error and "got str" in error
+        for error in errors
+    )
+    ok, message = pipeline.start()
+    assert not ok
+    assert "alignment left_x must be an integer" in message
+    assert pipeline.state == "error"
+
+
 def test_missing_playlist_is_accepted_only_during_startup_grace(tmp_path):
     monitor = HlsOutputMonitor(str(tmp_path), fps=10, segment_seconds=1)
 

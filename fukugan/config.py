@@ -78,7 +78,10 @@ class ServerConfig:
 
 @dataclass
 class AlignmentConfig:
-    # Manual per-eye pixel offsets applied after rectification.
+    # Manual per-eye pixel offsets applied after rectification. This is a
+    # passive data holder, not a validating write API: mutations are checked
+    # by Config.validate() at pipeline start, while runtime writes go through
+    # Pipeline.update_alignment().
     left_x: int = 0
     left_y: int = 0
     right_x: int = 0
@@ -359,6 +362,12 @@ class Config:
             ("right_x", self.alignment.right_x),
             ("right_y", self.alignment.right_y),
         ):
+            if type(value) is not int:
+                errors.append(
+                    f"alignment {field_name} must be an integer, "
+                    f"got {type(value).__name__}"
+                )
+                continue
             if not (-MAX_FRAME_DIMENSION <= value <= MAX_FRAME_DIMENSION):
                 errors.append(
                     f"alignment {field_name} out of range: {value} "

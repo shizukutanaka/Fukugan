@@ -230,6 +230,37 @@ def test_valid_alignment_body_is_applied(running_app):
     }
 
 
+def test_unknown_alignment_key_is_rejected(running_app):
+    status, body = request(
+        running_app, "POST", "/api/alignment",
+        body=json.dumps({"bogus": 1}),
+    )
+
+    assert status == 400
+    error = json.loads(body)["error"]
+    assert "bogus" in error
+    assert "unknown alignment field" in error
+
+
+def test_mixed_unknown_alignment_key_rejects_entire_write(running_app):
+    status, _ = request(
+        running_app, "POST", "/api/alignment",
+        body=json.dumps({"left_x": 1, "right_y": -2}),
+    )
+    assert status == 200
+
+    status, body = request(
+        running_app, "POST", "/api/alignment",
+        body=json.dumps({"left_x": 9, "bogus": 1}),
+    )
+
+    assert status == 400
+    error = json.loads(body)["error"]
+    assert "bogus" in error
+    align = running_app.pipeline.cfg.alignment
+    assert (align.left_x, align.left_y, align.right_x, align.right_y) == (1, 0, 0, -2)
+
+
 @pytest.mark.parametrize(
     "value_json",
     ["1.9", "true", '"5"', "1e999", "NaN", "null", "[1]", "{}"],

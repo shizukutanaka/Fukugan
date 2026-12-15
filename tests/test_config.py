@@ -199,6 +199,45 @@ def test_alignment_offset_within_range_is_valid(field, value):
     assert cfg.validate() == []
 
 
+@pytest.mark.parametrize(
+    "field", ["left_x", "left_y", "right_x", "right_y"]
+)
+@pytest.mark.parametrize("value", [1.5, True, "5", None])
+def test_directly_mutated_alignment_offset_must_be_exact_integer(field, value):
+    cfg = Config.default_virtual()
+    setattr(cfg.alignment, field, value)
+
+    errors = cfg.validate()
+
+    assert any(
+        f"alignment {field} must be an integer" in error
+        and f"got {type(value).__name__}" in error
+        for error in errors
+    )
+
+
+def test_validate_reports_every_bad_direct_alignment_mutation_without_raising():
+    cfg = Config.default_virtual()
+    cfg.alignment.left_x = 1.5
+    cfg.alignment.left_y = True
+    cfg.alignment.right_x = "5"
+    cfg.alignment.right_y = None
+
+    errors = cfg.validate()
+
+    for field, value in (
+        ("left_x", 1.5),
+        ("left_y", True),
+        ("right_x", "5"),
+        ("right_y", None),
+    ):
+        assert any(
+            f"alignment {field} must be an integer" in error
+            and f"got {type(value).__name__}" in error
+            for error in errors
+        )
+
+
 def test_output_width_type_error_is_load_error_not_exception():
     data = valid_config_dict()
     data["output"]["width"] = "2560"
