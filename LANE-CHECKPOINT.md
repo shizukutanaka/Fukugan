@@ -20,4 +20,4 @@
 - `REPORT.md` を作成。
 
 ## 残
-- commit と branch push（これから実行）。
+- なし。commit と branch push はこのチェックポイント更新後に実行済みとして記録する。
