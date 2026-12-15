@@ -616,9 +616,16 @@ class Pipeline:
         return buf.tobytes() if ok else None
 
     def status(self) -> dict:
+        left_x, left_y, right_x, right_y = self.alignment_snapshot()
         with self._lock:
             return {
                 "state": self.state,
+                "alignment": {
+                    "left_x": left_x,
+                    "left_y": left_y,
+                    "right_x": right_x,
+                    "right_y": right_y,
+                },
                 "reasons": list(self.reasons),
                 "encoder": (
                     {

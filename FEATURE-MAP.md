@@ -23,7 +23,7 @@
 | 機能 | 入口（パス） | 識別子 | 備考 |
 |---|---|---|---|
 | 制御 UI 表示 | GET `/` または `/index.html` | `WEBUI_PATH`（`fukugan/webui/index.html`） | ファイルが無いと 500 で理由を返す |
-| 状態取得 | GET `/api/status` | `Pipeline.status()` ＋ `AppServer.headset_urls()` | 状態・理由一覧・エンコーダ・統計・カメラ・ペア・基準・稼働秒数＋ヘッドセット用 URL |
+| 状態取得 | GET `/api/status` | `Pipeline.status()` ＋ `AppServer.headset_urls()` | 状態・現在の位置合わせ・理由一覧・エンコーダ・統計・カメラ・ペア・基準・稼働秒数＋ヘッドセット用 URL |
 | カメラ一覧 | GET `/api/cameras` | `list_device_cameras()` | 設定済みカメラ＋検出された device 番号（走査は番号 0〜9） |
 | プレビュー | GET `/preview.mjpg` | `_preview()`、`Pipeline.preview_jpeg()` | MJPEG（multipart）。送出間隔は 0.1 秒 |
 | HLS 配信 | GET `/hls/<name>` | `_serve_hls()` | パス traversal は 403。プレイリストは `application/vnd.apple.mpegurl`、セグメントは `video/mp2t` |
@@ -44,7 +44,7 @@
 | 合成プレビュー | 自動表示 | `preview`（`<img>`） | 取得元は `/preview.mjpg` |
 | HLS アドレス表示 | 「ヘッドセットで見る」カード | `hlsUrl` | loopback bind 時は URL でなく再起動の案内文になる |
 | カメラと役割の一覧 | 自動表示 | `camTable`、`detectedText` | 役割は左眼/右眼/中央（同期基準）/予備 |
-| 手動位置合わせ | 数値 4 つを入れて「適用」 | `left_x`、`left_y`、`right_x`、`right_y`、`alignBtn`、`alignMsg` | POST `/api/alignment`。保存メッセージは `alignMsg` |
+| 手動位置合わせ | 数値 4 つを入れて「適用」 | `left_x`、`left_y`、`right_x`、`right_y`、`alignBtn`、`alignMsg` | 現在値は `/api/status` から初期表示。POST `/api/alignment`。結果メッセージは `alignMsg` |
 
 ### 1.4 内部モジュール（公開 API として読む）
 
@@ -53,7 +53,7 @@
 | `fukugan/config.py` | `Config`、`CameraConfig`、`OutputConfig`、`SyncConfig`、`EncoderConfig`、`StreamConfig`、`ServerConfig`、`AlignmentConfig`、`Config.from_dict()`、`Config.validate()`、`Config.select_pair()`、`Config.reference_index()` | 設定の定義と「理由つきエラー一覧」を返す検証 |
 | `fukugan/sources.py` | `DeviceCameraSource`、`VirtualCameraSource`、`make_source()`、`render_test_pattern()`、`draw_frame_counter()`、`read_frame_counter()` | 入力源。契約は `read() -> (timestamp, frame) \| None` と `name` |
 | `fukugan/sync.py` | `FrameSynchronizer`、`choose_set()`、`closest_index()`、`SyncResult` | 時刻でフレームを組にする同期（純粋関数寄り） |
-| `fukugan/compose.py` | `StereoComposer`、`translate()`、`as_bgr()`、`frame_format_problem()` | side-by-side 合成、平行化マップ適用、オフセット移動 |
+| `fukugan/compose.py` | `StereoComposer`、`translate()`、`as_bgr()`、`frame_format_problem()` | side-by-side 合成、平行化マップ検証・適用、オフセット移動 |
 | `fukugan/calibrate.py` | `calibrate_pair()`、`save_calibration()`、`load_calibration()`、`rectification_maps()`、`CalibrationResult.quality_ok`、`find_board()` | チェッカーボード較正。保存物は `calibration.json` ＋ `maps.npz` |
 | `fukugan/encoder.py` | `probe_nvenc()`、`select_encoder()`、`build_command()`、`encoder_args()`、`EncoderChoice`、`NVENC_PRESET_MAP` | FFmpeg コマンド構築と NVENC 実地プローブ（1 フレーム実符号化） |
 | `fukugan/pipeline.py` | `Pipeline`（`start()`/`stop()`/`run_forever()`/`status()`/`update_alignment()`/`preview_jpeg()`）、`HlsOutputMonitor` | 全体統括と状態機械 |
@@ -83,7 +83,7 @@
 | 項目 | 値 | 定義場所 | 備考 |
 |---|---|---|---|
 | フレーム寸法の上限 | 2^31 − 1 | `MAX_FRAME_DIMENSION`（`config.py`） | カメラ幅/高さ、出力幅/高さに適用 |
-| 位置合わせオフセットの範囲 | −(2^31 − 1) 〜 2^31 − 1 | `MAX_FRAME_DIMENSION`（`config.py`、`server.py`） | 設定ファイル経由と `/api/alignment` 経由の両入口で同じ範囲 |
+| 位置合わせオフセットの範囲 | −(2^31 − 1) 〜 2^31 − 1 | `MAX_FRAME_DIMENSION`（`config.py`、`server.py`）、UI 定数（`fukugan/webui/index.html`） | 設定ファイル経由・`/api/alignment`・UI の各入口で同じ範囲 |
 | 設定ファイルのサイズ上限 | 1 MiB（1,024 × 1,024 バイト） | `MAX_JSON_FILE_BYTES`（`config.py`） | 超過は読み込みエラーとして理由つきで返る |
 | 較正ファイルのサイズ上限 | 1 MiB | `MAX_JSON_FILE_BYTES`（`calibrate.py`） | `calibration.json` 読み込み側 |
 | 姿勢評価ファイルのサイズ上限 | 1 MiB | `MAX_EVALUATION_FILE_BYTES`（`evaluation.py`） | `evaluate --input` の読み込み側 |
@@ -109,7 +109,7 @@
 ## 4. 確かめ方
 
 - テスト全走: `python -m pytest tests/ -q`
-  （2026-12-15 実測: 320 passed。内訳は単体＋姿勢評価＋ `test_e2e_virtual.py` の E2E）
+  （2026-12-15 実測: 342 passed。内訳は単体＋姿勢評価＋ `test_e2e_virtual.py` の E2E）
 - 識別子の実在: この地図の識別子は `grep -rn "<識別子>" fukugan/` で定義行が引ける。
   UI の要素 id は `fukugan/webui/index.html` の `id="..."` と一致する。
 - 定数の再測定: 上限表の各行は「定義場所」の定数を grep で引けば現行値を数え直せる。
