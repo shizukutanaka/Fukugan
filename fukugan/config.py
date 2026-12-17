@@ -16,6 +16,13 @@ from typing import Any
 
 MAX_FRAME_DIMENSION = 2**31 - 1
 
+# 8K UHD (7680x4320) is the largest single-frame format Fukugan targets.
+# Total pixels need their own cap because frame buffers scale with
+# width*height: at this limit an RGB canvas is about 95 MiB, while the
+# measured 40000x40000 config passed the per-dimension checks and then
+# asked numpy for several GiB at once, ending in an OOM kill.
+MAX_FRAME_PIXELS = 7680 * 4320
+
 # Largest config file from_json_file will read. A real config is a few
 # hundred bytes (examples/config.example.json is 562 bytes; hundreds of
 # cameras would still stay in the tens of kilobytes), so this leaves
@@ -290,6 +297,14 @@ class Config:
                         f"camera {i}: {field_name} out of range: {value} "
                         f"(max {MAX_FRAME_DIMENSION})"
                     )
+            if cam.width > 0 and cam.height > 0:
+                pixels = cam.width * cam.height
+                if pixels > MAX_FRAME_PIXELS:
+                    errors.append(
+                        f"camera {i}: width*height out of range: "
+                        f"{cam.width}x{cam.height} = {pixels} pixels "
+                        f"(max {MAX_FRAME_PIXELS})"
+                    )
             if not (1 <= cam.fps <= 240):
                 errors.append(f"camera {i}: fps out of range: {cam.fps}")
         if self.pair:
@@ -320,6 +335,14 @@ class Config:
                 errors.append(
                     f"output {field_name} out of range: {value} "
                     f"(max {MAX_FRAME_DIMENSION})"
+                )
+        if out.width > 0 and out.height > 0:
+            pixels = out.width * out.height
+            if pixels > MAX_FRAME_PIXELS:
+                errors.append(
+                    f"output width*height out of range: "
+                    f"{out.width}x{out.height} = {pixels} pixels "
+                    f"(max {MAX_FRAME_PIXELS})"
                 )
         if out.width % 2 != 0:
             errors.append(

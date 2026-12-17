@@ -5,6 +5,9 @@ import pytest
 from fukugan.config import MAX_JSON_FILE_BYTES, CameraConfig, Config
 
 
+FRAME_PIXEL_CAP = 7680 * 4320
+
+
 def two_virtual() -> Config:
     cfg = Config()
     cfg.cameras = [
@@ -168,6 +171,61 @@ def test_output_dimensions_above_implementation_limit_rejected(field):
     assert any(
         f"output {field} out of range" in error for error in errors
     )
+
+
+def test_output_frame_pixels_above_cap_rejected_with_reason():
+    data = valid_config_dict()
+    data["output"]["width"] = 8000
+    data["output"]["height"] = 5000
+
+    cfg = Config.from_dict(data)
+    errors = cfg.validate()
+
+    assert any(
+        "output width*height out of range" in error
+        and "8000x5000" in error
+        and str(8000 * 5000) in error
+        and str(FRAME_PIXEL_CAP) in error
+        for error in errors
+    )
+
+
+def test_camera_frame_pixels_above_cap_rejected_with_reason():
+    data = valid_config_dict()
+    data["cameras"][0]["width"] = 8000
+    data["cameras"][0]["height"] = 5000
+
+    cfg = Config.from_dict(data)
+    errors = cfg.validate()
+
+    assert any(
+        "camera 0: width*height out of range" in error
+        and "8000x5000" in error
+        and str(8000 * 5000) in error
+        and str(FRAME_PIXEL_CAP) in error
+        for error in errors
+    )
+
+
+def test_output_at_frame_pixel_cap_is_accepted():
+    data = valid_config_dict()
+    data["output"]["width"] = 7680
+    data["output"]["height"] = 4320
+    assert 7680 * 4320 == FRAME_PIXEL_CAP
+
+    cfg = Config.from_dict(data)
+
+    assert cfg.validate() == []
+
+
+def test_default_virtual_stays_within_frame_pixel_cap():
+    cfg = Config.default_virtual()
+
+    assert cfg.output.width * cfg.output.height <= FRAME_PIXEL_CAP
+    assert all(
+        cam.width * cam.height <= FRAME_PIXEL_CAP for cam in cfg.cameras
+    )
+    assert cfg.validate() == []
 
 
 @pytest.mark.parametrize(
