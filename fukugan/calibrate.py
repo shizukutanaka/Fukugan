@@ -14,6 +14,7 @@ the application can warn instead of silently trusting it.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import math
 import os
@@ -277,6 +278,35 @@ def _fsync_directory(directory: str) -> None:
         os.close(fd)
 
 
+_CALIBRATION_TOKEN_KEY = "calibration_token"
+_CALIBRATION_TOKEN_SHAPE = (64,)
+
+
+def _calibration_write_token(data: dict) -> str:
+    """Content-derived generation token shared by the paired output files."""
+    canonical = json.dumps(
+        data, sort_keys=True, separators=(",", ":"), allow_nan=False
+    )
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+
+def _calibration_token_array(token: str) -> np.ndarray:
+    return np.frombuffer(token.encode("ascii"), dtype=np.uint8).copy()
+
+
+def _validate_calibration_token_text(token) -> str:
+    if (
+        not isinstance(token, str)
+        or len(token) != 64
+        or any(ch not in "0123456789abcdef" for ch in token)
+    ):
+        raise ValueError(
+            "calibration write token must be a 64-character lowercase "
+            "hexadecimal string"
+        )
+    return token
+
+
 def save_calibration(result: CalibrationResult, directory: str) -> None:
     os.makedirs(directory, exist_ok=True)
     data = {
@@ -292,12 +322,15 @@ def save_calibration(result: CalibrationResult, directory: str) -> None:
         "stereo_error": result.stereo_error,
         "baseline_mm": result.baseline_mm,
     }
+    write_token = _calibration_write_token(data)
+    data[_CALIBRATION_TOKEN_KEY] = write_token
     (lmapx, lmapy), (rmapx, rmapy) = rectification_maps(result)
     arrays = {
         "lmapx": lmapx,
         "lmapy": lmapy,
         "rmapx": rmapx,
         "rmapy": rmapy,
+        _CALIBRATION_TOKEN_KEY: _calibration_token_array(write_token),
     }
     json_temp = None
     maps_temp = None
@@ -463,9 +496,43 @@ def _validate_rectification_member(
             )
 
 
+def _read_calibration_token_member(maps_data: np.lib.npyio.NpzFile) -> str:
+    key = _CALIBRATION_TOKEN_KEY
+    names = set(maps_data.zip.namelist())
+    member_name = key if key in names else f"{key}.npy"
+    info = maps_data.zip.getinfo(member_name)
+    with maps_data.zip.open(member_name) as member:
+        data_offset, shape, _, dtype = _read_rectification_member_header(member)
+        if dtype != np.dtype(np.uint8) or shape != _CALIBRATION_TOKEN_SHAPE:
+            raise ValueError(
+                "calibration write token must be a 64-byte uint8 array, "
+                f"got dtype {dtype} and shape {shape}"
+            )
+        declared_nbytes = math.prod(shape) * dtype.itemsize
+        member_nbytes = info.file_size - data_offset
+        if member_nbytes != declared_nbytes:
+            raise ValueError(
+                "calibration write token data length mismatch: "
+                f"npy header declares {declared_nbytes} bytes, "
+                f"but archive member contains {member_nbytes} bytes"
+            )
+        raw = member.read()
+    if len(raw) != declared_nbytes:
+        raise ValueError(
+            "calibration write token data length mismatch: "
+            f"archive member declares {member_nbytes} bytes, "
+            f"but streamed {len(raw)} bytes"
+        )
+    try:
+        token = raw.decode("ascii")
+    except UnicodeDecodeError as exc:
+        raise ValueError("calibration write token is not ASCII") from exc
+    return _validate_calibration_token_text(token)
+
+
 def _read_rectification_archive(
     path: str, image_size: tuple[int, int]
-) -> dict[str, np.ndarray]:
+) -> tuple[dict[str, np.ndarray], str | None]:
     try:
         maps_data = np.load(path)
     except (
@@ -487,6 +554,14 @@ def _read_rectification_archive(
             raise ValueError(
                 "maps.npz is missing keys: " + ", ".join(missing)
             )
+        write_token = None
+        if _CALIBRATION_TOKEN_KEY in maps_data.files:
+            try:
+                write_token = _read_calibration_token_member(maps_data)
+            except Exception as exc:
+                raise ValueError(
+                    f"maps.npz could not be loaded: {exc}"
+                ) from exc
         arrays = {}
         for key in _RECTIFICATION_MAP_KEYS:
             try:
@@ -503,7 +578,7 @@ def _read_rectification_archive(
                     f"got {type(array).__name__}"
                 )
             arrays[key] = array
-        return arrays
+        return arrays, write_token
     finally:
         close = getattr(maps_data, "close", None)
         if close is not None:
@@ -580,6 +655,11 @@ def load_calibration(directory: str) -> tuple[CalibrationResult, tuple, list[str
             "calibration file root must be a JSON object, got "
             f"{type(data).__name__}"
         )
+    json_write_token = None
+    if _CALIBRATION_TOKEN_KEY in data:
+        json_write_token = _validate_calibration_token_text(
+            data[_CALIBRATION_TOKEN_KEY]
+        )
 
     image_size = _validate_image_size(data.get("image_size"))
     arrays = {
@@ -615,9 +695,18 @@ def load_calibration(directory: str) -> tuple[CalibrationResult, tuple, list[str
         right_error=errors["right_error"],
         stereo_error=errors["stereo_error"],
     )
-    map_arrays = _read_rectification_archive(
+    map_arrays, maps_write_token = _read_rectification_archive(
         os.path.join(directory, "maps.npz"), image_size
     )
+    if (json_write_token is None) != (maps_write_token is None):
+        raise ValueError(
+            "calibration.json and maps.npz belong to different writes: "
+            "only one file carries a write token"
+        )
+    if json_write_token != maps_write_token:
+        raise ValueError(
+            "calibration.json and maps.npz belong to different writes"
+        )
     maps = _validate_rectification_maps(map_arrays, image_size)
     warnings: list[str] = []
     if not result.quality_ok:

@@ -4,6 +4,7 @@ the full OpenCV detection + calibration path runs for real."""
 
 import io
 import json
+import os
 import zipfile
 import zlib
 
@@ -403,6 +404,60 @@ def test_save_calibration_npz_write_failure_preserves_existing_files(
     assert sorted(path.name for path in tmp_path.iterdir()) == [
         "calibration.json", "maps.npz"
     ]
+
+
+def test_interrupted_paired_calibration_write_cannot_load_mixed_generation(
+    tmp_path, monkeypatch
+):
+    save_calibration(synthetic_result(), str(tmp_path))
+    replacement = synthetic_result()
+    replacement.left_camera_matrix[0, 0] = 70.0
+
+    real_replace = os.replace
+    replacements = 0
+
+    def crash_between_replacements(src, dst):
+        nonlocal replacements
+        replacements += 1
+        if replacements == 1:
+            return real_replace(src, dst)
+        raise OSError("simulated crash between paired-file replacements")
+
+    monkeypatch.setattr(os, "replace", crash_between_replacements)
+    with pytest.raises(OSError, match="simulated crash"):
+        save_calibration(replacement, str(tmp_path))
+    monkeypatch.undo()
+
+    with pytest.raises(ValueError, match="different writes"):
+        load_calibration(str(tmp_path))
+
+
+def test_interrupted_write_after_legacy_calibration_rejects_one_sided_token(
+    tmp_path, monkeypatch
+):
+    write_calibration_payload(tmp_path, calibration_payload())
+    write_identity_rectification_archive(tmp_path)
+    load_calibration(str(tmp_path))
+
+    replacement = synthetic_result()
+    replacement.left_camera_matrix[0, 0] = 70.0
+    real_replace = os.replace
+    replacements = 0
+
+    def crash_between_replacements(src, dst):
+        nonlocal replacements
+        replacements += 1
+        if replacements == 1:
+            return real_replace(src, dst)
+        raise OSError("simulated crash between paired-file replacements")
+
+    monkeypatch.setattr(os, "replace", crash_between_replacements)
+    with pytest.raises(OSError, match="simulated crash"):
+        save_calibration(replacement, str(tmp_path))
+    monkeypatch.undo()
+
+    with pytest.raises(ValueError, match="only one file carries a write token"):
+        load_calibration(str(tmp_path))
 
 
 @pytest.mark.parametrize(
