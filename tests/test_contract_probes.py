@@ -149,6 +149,28 @@ def test_alignment_ui_probe_preserves_the_integer_and_range_contract():
     assert "parseInt" not in html
 
 
+def test_language_preference_storage_access_is_guarded():
+    root = Path(__file__).resolve().parents[1]
+    html = (root / "fukugan/webui/index.html").read_text(encoding="utf-8")
+
+    assert "let lang = readLanguagePreference() || \"ja\";" in html
+    assert re.search(
+        r"function readLanguagePreference\(\) \{\s*try \{\s*"
+        r"return localStorage\.getItem\(\"fukugan-lang\"\);\s*"
+        r"\} catch \(e\) \{\s*storageAvailable = false;\s*return null;",
+        html,
+    )
+    assert re.search(
+        r"function writeLanguagePreference\(value\) \{\s*try \{\s*"
+        r"localStorage\.setItem\(\"fukugan-lang\", value\);\s*"
+        r"\} catch \(e\) \{\s*storageAvailable = false;",
+        html,
+    )
+    assert "writeLanguagePreference(lang);" in html
+    assert 'let lang = localStorage.getItem("fukugan-lang")' not in html
+    assert 'localStorage.setItem("fukugan-lang", lang);' not in html
+
+
 def synthetic_calibration_result() -> CalibrationResult:
     return CalibrationResult(
         image_size=(64, 48),

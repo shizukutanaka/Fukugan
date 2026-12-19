@@ -53,6 +53,7 @@
       <button id="startBtn" type="button" data-i18n="start">配信開始</button>
       <button id="stopBtn" class="secondary" type="button" data-i18n="stop">停止</button>
     </div>
+    <p class="muted" id="storageWarn" hidden data-i18n="storage_warn">ブラウザが設定保存を拒否しているため、言語選択はこのページを閉じると戻ります。</p>
   </section>
 
   <section class="card">
@@ -109,6 +110,7 @@ const I18N = {
     encoder: "エンコーダ", uptime: "稼働秒数", applied: "保存しました（次回開始時に反映）",
     invalid_alignment: "整数で −2147483647〜2147483647 の範囲にしてください",
     apply_failed: "適用できませんでした",
+    storage_warn: "ブラウザが設定保存を拒否しているため、言語選択はこのページを閉じると戻ります。",
   },
   en: {
     tagline: "Stereo capture from multiple webcams, streamed to VR",
@@ -128,9 +130,29 @@ const I18N = {
     encoder: "encoder", uptime: "uptime (s)", applied: "Saved (applies on next start)",
     invalid_alignment: "Use integers from -2147483647 through 2147483647",
     apply_failed: "Could not apply the alignment",
+    storage_warn: "The browser is blocking stored settings, so the language choice resets when this page closes.",
   },
 };
-let lang = localStorage.getItem("fukugan-lang") || "ja";
+let storageAvailable = true;
+function readLanguagePreference() {
+  try {
+    return localStorage.getItem("fukugan-lang");
+  } catch (e) {
+    storageAvailable = false;
+    return null;
+  }
+}
+function writeLanguagePreference(value) {
+  try {
+    localStorage.setItem("fukugan-lang", value);
+  } catch (e) {
+    storageAvailable = false;
+  }
+}
+function showStorageWarning() {
+  if (!storageAvailable) document.getElementById("storageWarn").hidden = false;
+}
+let lang = readLanguagePreference() || "ja";
 let pair = [0, 1], reference = 0;
 const ALIGNMENT_KEYS = ["left_x", "left_y", "right_x", "right_y"];
 const ALIGNMENT_MIN = -2147483647;
@@ -156,7 +178,8 @@ function applyLang() {
 }
 document.getElementById("langBtn").addEventListener("click", () => {
   lang = lang === "ja" ? "en" : "ja";
-  localStorage.setItem("fukugan-lang", lang);
+  writeLanguagePreference(lang);
+  showStorageWarning();
   applyLang(); renderCameras(lastCameras);
 });
 
@@ -253,6 +276,7 @@ document.getElementById("alignBtn").addEventListener("click", async () => {
   }
 });
 
+showStorageWarning();
 applyLang();
 refresh();
 </script>
