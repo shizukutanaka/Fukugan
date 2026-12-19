@@ -2,10 +2,16 @@ import json
 
 import pytest
 
-from fukugan.config import MAX_JSON_FILE_BYTES, CameraConfig, Config
+from fukugan.config import (
+    MAX_FRAME_DIMENSION,
+    MAX_JSON_FILE_BYTES,
+    CameraConfig,
+    Config,
+)
 
 
 FRAME_PIXEL_CAP = 7680 * 4320
+HUGE_INTEGER = 10**400
 
 
 def two_virtual() -> Config:
@@ -171,6 +177,76 @@ def test_output_dimensions_above_implementation_limit_rejected(field):
     assert any(
         f"output {field} out of range" in error for error in errors
     )
+
+
+@pytest.mark.parametrize("camera_type", ["device", "virtual"])
+def test_camera_index_above_implementation_limit_rejected(camera_type):
+    data = valid_config_dict()
+    data["cameras"][0]["type"] = camera_type
+    data["cameras"][0]["index"] = HUGE_INTEGER
+
+    cfg = Config.from_dict(data)
+    errors = cfg.validate()
+
+    assert any(
+        "camera 0: index out of range" in error
+        and str(HUGE_INTEGER) in error
+        and str(MAX_FRAME_DIMENSION) in error
+        for error in errors
+    )
+
+
+@pytest.mark.parametrize(
+    "section,field",
+    [
+        ("output", "bitrate_kbps"),
+        ("sync", "max_hold_frames"),
+        ("stream", "hls_segment_seconds"),
+        ("stream", "hls_window"),
+    ],
+)
+def test_integer_field_above_implementation_limit_rejected(section, field):
+    data = valid_config_dict()
+    data[section][field] = HUGE_INTEGER
+
+    cfg = Config.from_dict(data)
+    errors = cfg.validate()
+
+    assert any(
+        f"{field} out of range" in error
+        and str(HUGE_INTEGER) in error
+        and str(MAX_FRAME_DIMENSION) in error
+        for error in errors
+    )
+
+
+@pytest.mark.parametrize("camera_type", ["device", "virtual"])
+def test_camera_index_at_implementation_limit_is_accepted(camera_type):
+    data = valid_config_dict()
+    data["cameras"][0]["type"] = camera_type
+    data["cameras"][0]["index"] = MAX_FRAME_DIMENSION
+
+    cfg = Config.from_dict(data)
+
+    assert cfg.validate() == []
+
+
+@pytest.mark.parametrize(
+    "section,field",
+    [
+        ("output", "bitrate_kbps"),
+        ("sync", "max_hold_frames"),
+        ("stream", "hls_segment_seconds"),
+        ("stream", "hls_window"),
+    ],
+)
+def test_integer_field_at_implementation_limit_is_accepted(section, field):
+    data = valid_config_dict()
+    data[section][field] = MAX_FRAME_DIMENSION
+
+    cfg = Config.from_dict(data)
+
+    assert cfg.validate() == []
 
 
 def test_output_frame_pixels_above_cap_rejected_with_reason():

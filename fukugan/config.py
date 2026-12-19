@@ -283,6 +283,11 @@ class Config:
                 )
             if cam.type == "device" and cam.index < 0:
                 errors.append(f"camera {i}: device index must be >= 0")
+            if cam.index > MAX_FRAME_DIMENSION:
+                errors.append(
+                    f"camera {i}: index out of range: {cam.index} "
+                    f"(max {MAX_FRAME_DIMENSION})"
+                )
             if cam.width <= 0 or cam.height <= 0:
                 errors.append(
                     f"camera {i}: width/height must be positive, "
@@ -354,6 +359,11 @@ class Config:
             errors.append(
                 f"output bitrate too low: {out.bitrate_kbps} kbps (min 100)"
             )
+        if out.bitrate_kbps > MAX_FRAME_DIMENSION:
+            errors.append(
+                f"output bitrate_kbps out of range: {out.bitrate_kbps} "
+                f"(max {MAX_FRAME_DIMENSION})"
+            )
         try:
             tolerance_is_finite = math.isfinite(self.sync.tolerance_ms)
         except (TypeError, OverflowError):
@@ -362,6 +372,11 @@ class Config:
             errors.append("sync tolerance_ms must be positive")
         if self.sync.max_hold_frames < 0:
             errors.append("sync max_hold_frames must be >= 0")
+        if self.sync.max_hold_frames > MAX_FRAME_DIMENSION:
+            errors.append(
+                f"sync max_hold_frames out of range: "
+                f"{self.sync.max_hold_frames} (max {MAX_FRAME_DIMENSION})"
+            )
         if self.encoder.preference not in ("auto", "nvenc", "x264"):
             errors.append(
                 f"encoder preference {self.encoder.preference!r} is unknown "
@@ -371,8 +386,18 @@ class Config:
             errors.append(f"server port out of range: {self.server.port}")
         if self.stream.hls_segment_seconds < 1:
             errors.append("hls_segment_seconds must be >= 1")
+        if self.stream.hls_segment_seconds > MAX_FRAME_DIMENSION:
+            errors.append(
+                f"stream hls_segment_seconds out of range: "
+                f"{self.stream.hls_segment_seconds} (max {MAX_FRAME_DIMENSION})"
+            )
         if self.stream.hls_window < 2:
             errors.append("hls_window must be >= 2")
+        if self.stream.hls_window > MAX_FRAME_DIMENSION:
+            errors.append(
+                f"stream hls_window out of range: {self.stream.hls_window} "
+                f"(max {MAX_FRAME_DIMENSION})"
+            )
         for name, url in (
             ("rtsp_url", self.stream.rtsp_url),
             ("srt_url", self.stream.srt_url),
