@@ -388,14 +388,14 @@ class Config:
             errors.append("hls_segment_seconds must be >= 1")
         if self.stream.hls_segment_seconds > MAX_FRAME_DIMENSION:
             errors.append(
-                f"stream hls_segment_seconds out of range: "
+                f"hls_segment_seconds out of range: "
                 f"{self.stream.hls_segment_seconds} (max {MAX_FRAME_DIMENSION})"
             )
         if self.stream.hls_window < 2:
             errors.append("hls_window must be >= 2")
         if self.stream.hls_window > MAX_FRAME_DIMENSION:
             errors.append(
-                f"stream hls_window out of range: {self.stream.hls_window} "
+                f"hls_window out of range: {self.stream.hls_window} "
                 f"(max {MAX_FRAME_DIMENSION})"
             )
         for name, url in (
