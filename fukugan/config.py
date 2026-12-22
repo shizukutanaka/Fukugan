@@ -281,28 +281,58 @@ class Config:
                     f"camera {i}: unknown type {cam.type!r} "
                     "(expected 'device' or 'virtual')"
                 )
-            if cam.type == "device" and cam.index < 0:
-                errors.append(f"camera {i}: device index must be >= 0")
-            if cam.index > MAX_FRAME_DIMENSION:
-                errors.append(
-                    f"camera {i}: index out of range: {cam.index} "
-                    f"(max {MAX_FRAME_DIMENSION})"
-                )
-            if cam.width <= 0 or cam.height <= 0:
-                errors.append(
-                    f"camera {i}: width/height must be positive, "
-                    f"got {cam.width}x{cam.height}"
-                )
+            invalid_integer_fields = set()
+            for field_name in ("index", "width", "height", "fps", "hue"):
+                value = getattr(cam, field_name)
+                if type(value) is not int:
+                    errors.append(
+                        f"camera {i}: {field_name} must be an integer, "
+                        f"got {type(value).__name__}"
+                    )
+                    invalid_integer_fields.add(field_name)
+            if "index" not in invalid_integer_fields:
+                if cam.type == "device" and cam.index < 0:
+                    errors.append(f"camera {i}: device index must be >= 0")
+                if cam.index > MAX_FRAME_DIMENSION:
+                    errors.append(
+                        f"camera {i}: index out of range: {cam.index} "
+                        f"(max {MAX_FRAME_DIMENSION})"
+                    )
+            width_is_integer = "width" not in invalid_integer_fields
+            height_is_integer = "height" not in invalid_integer_fields
+            if width_is_integer and height_is_integer:
+                if cam.width <= 0 or cam.height <= 0:
+                    errors.append(
+                        f"camera {i}: width/height must be positive, "
+                        f"got {cam.width}x{cam.height}"
+                    )
+            else:
+                if width_is_integer and cam.width <= 0:
+                    errors.append(
+                        f"camera {i}: width must be positive, got {cam.width}"
+                    )
+                if height_is_integer and cam.height <= 0:
+                    errors.append(
+                        f"camera {i}: height must be positive, got {cam.height}"
+                    )
             for field_name, value in (
                 ("width", cam.width),
                 ("height", cam.height),
             ):
-                if value > MAX_FRAME_DIMENSION:
+                if (
+                    field_name not in invalid_integer_fields
+                    and value > MAX_FRAME_DIMENSION
+                ):
                     errors.append(
                         f"camera {i}: {field_name} out of range: {value} "
                         f"(max {MAX_FRAME_DIMENSION})"
                     )
-            if cam.width > 0 and cam.height > 0:
+            if (
+                "width" not in invalid_integer_fields
+                and "height" not in invalid_integer_fields
+                and cam.width > 0
+                and cam.height > 0
+            ):
                 pixels = cam.width * cam.height
                 if pixels > MAX_FRAME_PIXELS:
                     errors.append(
@@ -310,38 +340,79 @@ class Config:
                         f"{cam.width}x{cam.height} = {pixels} pixels "
                         f"(max {MAX_FRAME_PIXELS})"
                     )
-            if not (1 <= cam.fps <= 240):
+            if "fps" not in invalid_integer_fields and not (
+                1 <= cam.fps <= 240
+            ):
                 errors.append(f"camera {i}: fps out of range: {cam.fps}")
         if self.pair:
             if len(self.pair) != 2:
                 errors.append("pair must contain exactly 2 camera indices")
             else:
-                for idx in self.pair:
+                pair_elements_are_integers = []
+                for position, idx in enumerate(self.pair):
+                    if type(idx) is not int:
+                        errors.append(
+                            f"pair element {position} must be an integer, "
+                            f"got {type(idx).__name__}"
+                        )
+                        pair_elements_are_integers.append(False)
+                        continue
+                    pair_elements_are_integers.append(True)
                     if not (0 <= idx < n):
                         errors.append(
                             f"pair index {idx} out of range (cameras: {n})"
                         )
-                if self.pair[0] == self.pair[1]:
-                    errors.append("pair indices must differ")
-                elif self.pair[0] > self.pair[1]:
-                    errors.append(
-                        "pair must be ordered (left index < right index)"
-                    )
+                if all(pair_elements_are_integers):
+                    if self.pair[0] == self.pair[1]:
+                        errors.append("pair indices must differ")
+                    elif self.pair[0] > self.pair[1]:
+                        errors.append(
+                            "pair must be ordered (left index < right index)"
+                        )
         out = self.output
-        if out.width <= 0 or out.height <= 0:
-            errors.append(
-                f"output size must be positive, got {out.width}x{out.height}"
-            )
+        output_invalid_integer_fields = set()
+        for field_name in ("width", "height", "fps", "bitrate_kbps"):
+            value = getattr(out, field_name)
+            if type(value) is not int:
+                errors.append(
+                    f"output {field_name} must be an integer, "
+                    f"got {type(value).__name__}"
+                )
+                output_invalid_integer_fields.add(field_name)
+        output_width_is_integer = "width" not in output_invalid_integer_fields
+        output_height_is_integer = "height" not in output_invalid_integer_fields
+        if output_width_is_integer and output_height_is_integer:
+            if out.width <= 0 or out.height <= 0:
+                errors.append(
+                    f"output size must be positive, got {out.width}x{out.height}"
+                )
+        else:
+            if output_width_is_integer and out.width <= 0:
+                errors.append(
+                    f"output width must be positive, got {out.width}"
+                )
+            if output_height_is_integer and out.height <= 0:
+                errors.append(
+                    f"output height must be positive, got {out.height}"
+                )
         for field_name, value in (
             ("width", out.width),
             ("height", out.height),
         ):
-            if value > MAX_FRAME_DIMENSION:
+            if (
+                field_name not in output_invalid_integer_fields
+                and value > MAX_FRAME_DIMENSION
+            ):
                 errors.append(
                     f"output {field_name} out of range: {value} "
                     f"(max {MAX_FRAME_DIMENSION})"
                 )
-        if out.width > 0 and out.height > 0:
+        if (
+            "width" not in output_invalid_integer_fields
+            and "height" not in output_invalid_integer_fields
+            and out.width > 0
+            and out.height > 0
+        ):
             pixels = out.width * out.height
             if pixels > MAX_FRAME_PIXELS:
                 errors.append(
@@ -349,55 +420,81 @@ class Config:
                     f"{out.width}x{out.height} = {pixels} pixels "
                     f"(max {MAX_FRAME_PIXELS})"
                 )
-        if out.width % 2 != 0:
+        if "width" not in output_invalid_integer_fields and out.width % 2 != 0:
             errors.append(
                 "output width must be even (two eyes side by side)"
             )
-        if not (1 <= out.fps <= 240):
+        if "fps" not in output_invalid_integer_fields and not (
+            1 <= out.fps <= 240
+        ):
             errors.append(f"output fps out of range: {out.fps}")
-        if out.bitrate_kbps < 100:
-            errors.append(
-                f"output bitrate too low: {out.bitrate_kbps} kbps (min 100)"
-            )
-        if out.bitrate_kbps > MAX_FRAME_DIMENSION:
-            errors.append(
-                f"output bitrate_kbps out of range: {out.bitrate_kbps} "
-                f"(max {MAX_FRAME_DIMENSION})"
-            )
+        if "bitrate_kbps" not in output_invalid_integer_fields:
+            if out.bitrate_kbps < 100:
+                errors.append(
+                    f"output bitrate too low: {out.bitrate_kbps} kbps (min 100)"
+                )
+            if out.bitrate_kbps > MAX_FRAME_DIMENSION:
+                errors.append(
+                    f"output bitrate_kbps out of range: {out.bitrate_kbps} "
+                    f"(max {MAX_FRAME_DIMENSION})"
+                )
         try:
             tolerance_is_finite = math.isfinite(self.sync.tolerance_ms)
         except (TypeError, OverflowError):
             tolerance_is_finite = False
         if not tolerance_is_finite or self.sync.tolerance_ms <= 0:
             errors.append("sync tolerance_ms must be positive")
-        if self.sync.max_hold_frames < 0:
-            errors.append("sync max_hold_frames must be >= 0")
-        if self.sync.max_hold_frames > MAX_FRAME_DIMENSION:
+        if type(self.sync.max_hold_frames) is not int:
             errors.append(
-                f"sync max_hold_frames out of range: "
-                f"{self.sync.max_hold_frames} (max {MAX_FRAME_DIMENSION})"
+                "sync max_hold_frames must be an integer, "
+                f"got {type(self.sync.max_hold_frames).__name__}"
             )
+        else:
+            if self.sync.max_hold_frames < 0:
+                errors.append("sync max_hold_frames must be >= 0")
+            if self.sync.max_hold_frames > MAX_FRAME_DIMENSION:
+                errors.append(
+                    f"sync max_hold_frames out of range: "
+                    f"{self.sync.max_hold_frames} (max {MAX_FRAME_DIMENSION})"
+                )
         if self.encoder.preference not in ("auto", "nvenc", "x264"):
             errors.append(
                 f"encoder preference {self.encoder.preference!r} is unknown "
                 "(expected 'auto', 'nvenc' or 'x264')"
             )
-        if not (1 <= self.server.port <= 65535):
+        if type(self.server.port) is not int:
+            errors.append(
+                "server port must be an integer, "
+                f"got {type(self.server.port).__name__}"
+            )
+        elif not (1 <= self.server.port <= 65535):
             errors.append(f"server port out of range: {self.server.port}")
-        if self.stream.hls_segment_seconds < 1:
-            errors.append("hls_segment_seconds must be >= 1")
-        if self.stream.hls_segment_seconds > MAX_FRAME_DIMENSION:
+        if type(self.stream.hls_segment_seconds) is not int:
             errors.append(
-                f"hls_segment_seconds out of range: "
-                f"{self.stream.hls_segment_seconds} (max {MAX_FRAME_DIMENSION})"
+                "hls_segment_seconds must be an integer, "
+                f"got {type(self.stream.hls_segment_seconds).__name__}"
             )
-        if self.stream.hls_window < 2:
-            errors.append("hls_window must be >= 2")
-        if self.stream.hls_window > MAX_FRAME_DIMENSION:
+        else:
+            if self.stream.hls_segment_seconds < 1:
+                errors.append("hls_segment_seconds must be >= 1")
+            if self.stream.hls_segment_seconds > MAX_FRAME_DIMENSION:
+                errors.append(
+                    f"hls_segment_seconds out of range: "
+                    f"{self.stream.hls_segment_seconds} (max {MAX_FRAME_DIMENSION})"
+                )
+        if type(self.stream.hls_window) is not int:
             errors.append(
-                f"hls_window out of range: {self.stream.hls_window} "
-                f"(max {MAX_FRAME_DIMENSION})"
+                "hls_window must be an integer, "
+                f"got {type(self.stream.hls_window).__name__}"
             )
+        else:
+            if self.stream.hls_window < 2:
+                errors.append("hls_window must be >= 2")
+            if self.stream.hls_window > MAX_FRAME_DIMENSION:
+                errors.append(
+                    f"hls_window out of range: {self.stream.hls_window} "
+                    f"(max {MAX_FRAME_DIMENSION})"
+                )
         for name, url in (
             ("rtsp_url", self.stream.rtsp_url),
             ("srt_url", self.stream.srt_url),

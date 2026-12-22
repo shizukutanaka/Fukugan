@@ -647,3 +647,104 @@ def test_deeply_nested_json_file_reports_load_error(tmp_path):
     cfg = Config.from_json_file(str(path))
 
     assert cfg.load_errors
+
+
+def mutate_path(cfg: Config, path: tuple, value) -> None:
+    target = cfg
+    for part in path[:-1]:
+        target = target[part] if isinstance(part, int) else getattr(target, part)
+    setattr(target, path[-1], value)
+
+
+DIRECT_INTEGER_FIELDS = [
+    (("cameras", 0, "index"), "camera 0: index"),
+    (("cameras", 0, "width"), "camera 0: width"),
+    (("cameras", 0, "height"), "camera 0: height"),
+    (("cameras", 0, "fps"), "camera 0: fps"),
+    (("cameras", 0, "hue"), "camera 0: hue"),
+    (("output", "width"), "output width"),
+    (("output", "height"), "output height"),
+    (("output", "fps"), "output fps"),
+    (("output", "bitrate_kbps"), "output bitrate_kbps"),
+    (("sync", "max_hold_frames"), "sync max_hold_frames"),
+    (("server", "port"), "server port"),
+    (("stream", "hls_segment_seconds"), "hls_segment_seconds"),
+    (("stream", "hls_window"), "hls_window"),
+]
+
+
+@pytest.mark.parametrize("bad_value", ["5", True])
+@pytest.mark.parametrize("path,label", DIRECT_INTEGER_FIELDS)
+def test_directly_mutated_integer_field_returns_reason_without_raising(
+    path, label, bad_value
+):
+    cfg = two_virtual()
+    mutate_path(cfg, path, bad_value)
+
+    errors = cfg.validate()
+
+    assert errors == [
+        f"{label} must be an integer, got {type(bad_value).__name__}"
+    ]
+
+
+@pytest.mark.parametrize("bad_value", ["0", True])
+@pytest.mark.parametrize("position", [0, 1])
+def test_directly_mutated_pair_element_returns_reason_without_raising(
+    position, bad_value
+):
+    cfg = two_virtual()
+    cfg.pair = [0, 1]
+    cfg.pair[position] = bad_value
+
+    errors = cfg.validate()
+
+    assert errors == [
+        f"pair element {position} must be an integer, "
+        f"got {type(bad_value).__name__}"
+    ]
+
+
+def test_validate_collects_every_bad_direct_integer_mutation_without_raising():
+    cfg = two_virtual()
+    for path, _label in DIRECT_INTEGER_FIELDS:
+        mutate_path(cfg, path, "5")
+    cfg.pair = ["0", True]
+
+    errors = cfg.validate()
+
+    expected = [
+        f"{label} must be an integer, got str"
+        for _path, label in DIRECT_INTEGER_FIELDS[:5]
+    ]
+    expected.extend(
+        [
+            "pair element 0 must be an integer, got str",
+            "pair element 1 must be an integer, got bool",
+        ]
+    )
+    expected.extend(
+        f"{label} must be an integer, got str"
+        for _path, label in DIRECT_INTEGER_FIELDS[5:]
+    )
+    assert errors == expected
+
+
+def test_direct_integer_type_guards_positive_control():
+    cfg = two_virtual()
+    cfg.cameras[0].index = 0
+    cfg.cameras[0].width = 1280
+    cfg.cameras[0].height = 720
+    cfg.cameras[0].fps = 30
+    cfg.cameras[0].hue = 0
+    cfg.output.width = 2560
+    cfg.output.height = 720
+    cfg.output.fps = 30
+    cfg.output.bitrate_kbps = 12000
+    cfg.sync.max_hold_frames = 5
+    cfg.server.port = 8080
+    cfg.stream.hls_segment_seconds = 2
+    cfg.stream.hls_window = 6
+    cfg.pair = [0, 1]
+
+    assert cfg.validate() == []
