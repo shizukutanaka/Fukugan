@@ -730,6 +730,27 @@ def test_validate_collects_every_bad_direct_integer_mutation_without_raising():
     assert errors == expected
 
 
+def test_validate_reports_non_string_stream_url_mutation_without_raising():
+    cfg = two_virtual()
+    cfg.stream.rtsp_url = 123
+    cfg.stream.srt_url = b"srt://localhost:8890"
+
+    errors = cfg.validate()
+
+    assert errors == [
+        "stream rtsp_url must be a string, got int",
+        "stream srt_url must be a string, got bytes",
+    ]
+
+
+def test_validate_stream_url_positive_control():
+    cfg = two_virtual()
+    cfg.stream.rtsp_url = "rtsp://localhost:8554/fukugan"
+    cfg.stream.srt_url = ""
+
+    assert cfg.validate() == []
+
+
 def test_direct_integer_type_guards_positive_control():
     cfg = two_virtual()
     cfg.cameras[0].index = 0

@@ -499,6 +499,12 @@ class Config:
             ("rtsp_url", self.stream.rtsp_url),
             ("srt_url", self.stream.srt_url),
         ):
+            if type(url) is not str:
+                errors.append(
+                    f"stream {name} must be a string, "
+                    f"got {type(url).__name__}"
+                )
+                continue
             if url and "://" not in url:
                 errors.append(f"stream {name} is not a URL: {url!r}")
         for field_name, value in (
