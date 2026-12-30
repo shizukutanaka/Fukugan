@@ -424,6 +424,13 @@ class Config:
             errors.append(
                 "output width must be even (two eyes side by side)"
             )
+        if (
+            "height" not in output_invalid_integer_fields
+            and out.height % 2 != 0
+        ):
+            errors.append(
+                "output height must be even (yuv420p requires even dimensions)"
+            )
         if "fps" not in output_invalid_integer_fields and not (
             1 <= out.fps <= 240
         ):

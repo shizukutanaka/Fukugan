@@ -46,6 +46,12 @@ def test_odd_output_width_rejected():
     assert any("even" in e for e in cfg.validate())
 
 
+def test_odd_output_height_rejected():
+    cfg = two_virtual()
+    cfg.output.height = 721
+    assert any("even" in e for e in cfg.validate())
+
+
 def test_bad_pair_rejected():
     cfg = two_virtual()
     cfg.pair = [1, 1]
